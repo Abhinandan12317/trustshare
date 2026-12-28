@@ -30,16 +30,24 @@ docker compose up --build
 
 In environments without PostgreSQL, MongoDB, or Redis daemons, setting `ALLOW_DEV_FALLBACKS=true` enables SQLite plus in-memory MongoDB/Redis fallback stores and the local encrypted vault. Never enable `ALLOW_DEV_FALLBACKS=true` in `staging` or `production` (enforced by startup validation in `backend/app/core/config.py`).
 
-```bash
-# Backend tests (from repository root using project venv)
-backend/.venv/bin/pytest backend/tests
+```powershell
+# Start full local dev stack (auto-runs migrations, FastAPI :8000, Vite :3000)
+npm run dev
+
+# Backend tests
+.\venv\Scripts\pytest.exe backend\tests
 ```
 
 ## Documentation Index
 
+### Final Submission Package (`docs/`)
+- [docs/report.md](./docs/report.md) — Final internship project report (Milestones 1–4)
+- [docs/MILESTONE_VERIFICATION.md](./docs/MILESTONE_VERIFICATION.md) — Role, module, and milestone verification matrix
+- [docs/TEST_REPORT.md](./docs/TEST_REPORT.md) — Structured test cases, expected/actual results, and pass/fail status
+- [docs/DEPLOYMENT_GUIDE.md](./docs/DEPLOYMENT_GUIDE.md) — Docker Compose + Vercel & Render deployment guide
+- [docs/API_REFERENCE.md](./docs/API_REFERENCE.md) — Complete REST API v1 reference (all 89 endpoints + health)
+
+### Root Guides
 - [ARCHITECTURE.md](./ARCHITECTURE.md) — System architecture, storage layering, and data flows
 - [SECURITY.md](./SECURITY.md) — Threat controls, encryption format, RBAC, and honest limitations
-- [API_DOCUMENTATION.md](./API_DOCUMENTATION.md) — Complete REST API v1 reference
-- [TEST_REPORT.md](./TEST_REPORT.md) — Migration verification and automated pytest results
-- [DEPLOYMENT.md](./DEPLOYMENT.md) — Docker Compose and production AWS checklist
 - [FINAL_DEMO_GUIDE.md](./FINAL_DEMO_GUIDE.md) — End-to-end 15-step Alice/Bob demonstration scenario

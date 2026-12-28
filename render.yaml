@@ -45,6 +45,24 @@ services:
         sync: false
       - key: SMTP_ENABLED
         value: "false"
+      - key: FRONTEND_URL
+        sync: false
+      - key: BACKEND_PUBLIC_URL
+        sync: false
+      - key: PREVIOUS_ENCRYPTION_MASTER_KEYS
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_ID
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: GITHUB_OAUTH_CLIENT_ID
+        sync: false
+      - key: GITHUB_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: EXPIRATION_REMINDER_HOURS_AHEAD
+        value: "24"
+      - key: EXPIRATION_REMINDER_INTERVAL_MINUTES
+        value: "60"
 
 databases:
   - name: trustshare-postgres
