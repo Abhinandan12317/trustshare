@@ -19,6 +19,8 @@ class UserResponse(BaseModel):
     email: EmailStr
     is_active: bool
     is_verified: bool
+    mfa_enabled: bool = False
+    oauth_provider: str | None = None
     storage_quota_bytes: int
     storage_used_bytes: int = 0
     role: RoleResponse

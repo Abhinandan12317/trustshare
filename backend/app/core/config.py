@@ -42,7 +42,25 @@ class Settings(BaseSettings):
     KEY_PROVIDER: Literal["local", "aws_kms"] = "local"
     ENCRYPTION_MASTER_KEY: str = ""
     ENCRYPTION_KEY_VERSION: str = "v1"
+    # Optional comma-separated "version:base64key" pairs for decrypting/rotating prior versions
+    PREVIOUS_ENCRYPTION_MASTER_KEYS: str = ""
     AWS_KMS_KEY_ID: str = ""
+
+    # Public URLs & OAuth2 SSO (Google / GitHub) — disabled gracefully when credentials are empty
+    FRONTEND_URL: str = "http://localhost:3000"
+    BACKEND_PUBLIC_URL: str = ""
+    GOOGLE_OAUTH_CLIENT_ID: str = ""
+    GOOGLE_OAUTH_CLIENT_SECRET: str = ""
+    GOOGLE_OAUTH_REDIRECT_URI: str = ""
+    GITHUB_OAUTH_CLIENT_ID: str = ""
+    GITHUB_OAUTH_CLIENT_SECRET: str = ""
+    GITHUB_OAUTH_REDIRECT_URI: str = ""
+
+    # MFA, Password Reset & Expiration Reminders
+    MFA_ISSUER_NAME: str = "TrustShare"
+    PASSWORD_RESET_EXPIRE_MINUTES: int = 30
+    EXPIRATION_REMINDER_HOURS_AHEAD: int = 24
+    EXPIRATION_REMINDER_INTERVAL_MINUTES: int = 60
 
     # Cloud Storage
     STORAGE_PROVIDER: Literal["s3", "local"] = "local"
@@ -143,6 +161,24 @@ class Settings(BaseSettings):
             # Persist ephemeral dev key only if explicitly in dev/test; keep in memory by default
             self._ephemeral_master_key = base64.urlsafe_b64encode(os.urandom(32)).decode("utf-8")
         return self.decode_master_key(self._ephemeral_master_key)
+
+    def get_previous_master_keys(self) -> dict[str, bytes]:
+        result: dict[str, bytes] = {}
+        raw_pairs = self.PREVIOUS_ENCRYPTION_MASTER_KEYS.strip()
+        if not raw_pairs:
+            return result
+        for pair in raw_pairs.split(","):
+            entry = pair.strip()
+            if not entry or ":" not in entry:
+                continue
+            ver, encoded = entry.split(":", 1)
+            ver = ver.strip()
+            encoded = encoded.strip()
+            if ver and encoded:
+                key_bytes = self.decode_master_key(encoded)
+                if len(key_bytes) == 32:
+                    result[ver] = key_bytes
+        return result
 
     @property
     def cors_origin_list(self) -> list[str]:
