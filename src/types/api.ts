@@ -12,6 +12,8 @@ export interface User {
   email: string;
   is_active: boolean;
   is_verified: boolean;
+  mfa_enabled?: boolean;
+  oauth_provider?: string | null;
   storage_quota_bytes: number;
   storage_used_bytes: number;
   role: Role;
@@ -31,7 +33,9 @@ export interface TokenResponse {
   refresh_token: string;
   token_type: string;
   expires_in: number;
-  user: User;
+  mfa_required?: boolean;
+  mfa_token?: string | null;
+  user?: User | null;
 }
 
 export interface Folder {
@@ -41,6 +45,7 @@ export interface Folder {
   parent_folder_id: string | null;
   created_at: string;
   file_count: number;
+  is_shared?: boolean;
 }
 
 export interface EncryptionSummary {
@@ -84,6 +89,8 @@ export interface FileItem {
   content_type: string;
   file_size: number;
   category: string;
+  description?: string | null;
+  tags?: string[];
   storage_provider: string;
   status: string;
   current_version: number;

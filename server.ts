@@ -1,4 +1,3 @@
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -11,11 +10,21 @@ const FASTAPI_HOST = '127.0.0.1';
 const FASTAPI_PORT = Number(process.env.FASTAPI_PORT || 8000);
 
 function resolvePythonBin(backendDir: string): string {
-  const venvPython = path.join(backendDir, '.venv', 'bin', 'python');
-  if (fs.existsSync(venvPython)) {
-    return venvPython;
+  const rootDir = path.dirname(backendDir);
+  const candidates = [
+    path.join(rootDir, 'venv', 'Scripts', 'python.exe'),
+    path.join(rootDir, '.venv', 'Scripts', 'python.exe'),
+    path.join(backendDir, '.venv', 'Scripts', 'python.exe'),
+    path.join(backendDir, '.venv', 'bin', 'python'),
+    path.join(rootDir, 'venv', 'bin', 'python'),
+    path.join(rootDir, '.venv', 'bin', 'python'),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
   }
-  return 'python3';
+  return process.platform === 'win32' ? 'python' : 'python3';
 }
 
 interface BackendController {
@@ -35,11 +44,11 @@ function startFastApiBackend(): BackendController | null {
     PYTHONPATH: backendDir,
     ENVIRONMENT: process.env.ENVIRONMENT || 'development',
     ALLOW_DEV_FALLBACKS: process.env.ALLOW_DEV_FALLBACKS || 'true',
-    STORAGE_PROVIDER: process.env.STORAGE_PROVIDER || 'local',
-    JWT_SECRET_KEY:
-      process.env.JWT_SECRET_KEY || crypto.randomBytes(48).toString('base64url'),
-    ENCRYPTION_MASTER_KEY:
-      process.env.ENCRYPTION_MASTER_KEY || crypto.randomBytes(32).toString('base64url'),
+    ...(process.env.STORAGE_PROVIDER ? {STORAGE_PROVIDER: process.env.STORAGE_PROVIDER} : {}),
+    ...(process.env.JWT_SECRET_KEY ? {JWT_SECRET_KEY: process.env.JWT_SECRET_KEY} : {}),
+    ...(process.env.ENCRYPTION_MASTER_KEY
+      ? {ENCRYPTION_MASTER_KEY: process.env.ENCRYPTION_MASTER_KEY}
+      : {}),
   };
 
   let activeChild: ReturnType<typeof spawn> | null = null;

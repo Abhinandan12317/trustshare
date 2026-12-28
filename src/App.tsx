@@ -8,10 +8,14 @@ import {AnalyticsPage} from './pages/AnalyticsPage';
 import {DashboardPage} from './pages/DashboardPage';
 import {FileDetailPage} from './pages/FileDetailPage';
 import {FilesPage} from './pages/FilesPage';
+import {ForgotPasswordPage} from './pages/ForgotPasswordPage';
 import {LoginPage} from './pages/LoginPage';
 import {NotificationsPage} from './pages/NotificationsPage';
+import {OAuthCallbackPage} from './pages/OAuthCallbackPage';
+import {OrganizationsPage} from './pages/OrganizationsPage';
 import {ProfilePage} from './pages/ProfilePage';
 import {RegisterPage} from './pages/RegisterPage';
+import {ResetPasswordPage} from './pages/ResetPasswordPage';
 import {ShareAccessPage} from './pages/ShareAccessPage';
 import {SharedPage} from './pages/SharedPage';
 
@@ -23,6 +27,9 @@ export default function App() {
           <Routes>
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
+            <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+            <Route path="/reset-password" element={<ResetPasswordPage />} />
+            <Route path="/oauth/callback" element={<OAuthCallbackPage />} />
             <Route path="/share/:token" element={<ShareAccessPage />} />
 
             <Route
@@ -54,6 +61,14 @@ export default function App() {
               element={
                 <ProtectedRoute>
                   <SharedPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/organizations"
+              element={
+                <ProtectedRoute>
+                  <OrganizationsPage />
                 </ProtectedRoute>
               }
             />

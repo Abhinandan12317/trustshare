@@ -48,6 +48,52 @@ export function AdminPage() {
   const [storageAnalytics, setStorageAnalytics] = useState<StorageAnalytics | null>(null);
 
   // Alerts state
+  const [keyStatus, setKeyStatus] = useState<{
+    key_provider: string;
+    active_key_version: string;
+    total_encrypted_objects: number;
+    pending_rotation_count: number;
+  } | null>(null);
+  const [maintBusy, setMaintBusy] = useState(false);
+
+  const handleLoadKeyStatus = async () => {
+    try {
+      const res = await apiClient.get('/security/key-status');
+      setKeyStatus(res.data);
+    } catch (err) {
+      showToast(extractApiError(err, 'Could not load key status.'), 'error');
+    }
+  };
+
+  const handleRotateKeys = async () => {
+    setMaintBusy(true);
+    try {
+      const res = await apiClient.post<{rotated: number; failed: number; target_key_version: string}>(
+        '/security/rotate-keys',
+      );
+      showToast(
+        `Key rotation complete (${res.data.rotated} rotated, ${res.data.failed} failed → ${res.data.target_key_version}).`,
+        res.data.failed > 0 ? 'error' : 'success',
+      );
+      await handleLoadKeyStatus();
+    } catch (err) {
+      showToast(extractApiError(err, 'Key rotation failed.'), 'error');
+    } finally {
+      setMaintBusy(false);
+    }
+  };
+
+  const handleRunReminders = async () => {
+    setMaintBusy(true);
+    try {
+      const res = await apiClient.post<{message: string}>('/notifications/run-expiration-reminders');
+      showToast(res.data.message, 'success');
+    } catch (err) {
+      showToast(extractApiError(err, 'Could not run expiration reminders.'), 'error');
+    } finally {
+      setMaintBusy(false);
+    }
+  };
   const [alerts, setAlerts] = useState<SecurityAlertItem[]>([]);
   const [alertStatusFilter, setAlertStatusFilter] = useState('ALL');
 
@@ -723,6 +769,50 @@ export function AdminPage() {
               </dl>
             </div>
           )}
+
+          <div className="bg-white border border-slate-200 rounded-md p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div className="text-xs space-y-1">
+              <h2 className="text-sm font-semibold text-slate-900">
+                Key Rotation &amp; Share Expiration Reminders
+              </h2>
+              {keyStatus ? (
+                <p className="text-slate-600 font-mono">
+                  Active KEK: {keyStatus.active_key_version} ({keyStatus.key_provider}) ·{' '}
+                  {keyStatus.total_encrypted_objects} object(s) ·{' '}
+                  {keyStatus.pending_rotation_count} pending rotation
+                </p>
+              ) : (
+                <p className="text-slate-500">
+                  Re-wrap stored file DEKs to the active master key version or trigger 24h link expiration reminders.
+                </p>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleLoadKeyStatus}
+                className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 cursor-pointer"
+              >
+                Check Key Status
+              </button>
+              <button
+                type="button"
+                disabled={maintBusy}
+                onClick={handleRotateKeys}
+                className="px-3 py-1.5 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 disabled:opacity-60 cursor-pointer"
+              >
+                Rotate Keys
+              </button>
+              <button
+                type="button"
+                disabled={maintBusy}
+                onClick={handleRunReminders}
+                className="px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded-md hover:bg-blue-100 disabled:opacity-60 cursor-pointer"
+              >
+                Run Expiry Reminders
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </AppLayout>

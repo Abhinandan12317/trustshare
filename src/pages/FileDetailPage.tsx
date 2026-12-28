@@ -1,6 +1,6 @@
-import {useCallback, useEffect, useState} from 'react';
+import React, {useCallback, useEffect, useState} from 'react';
 import {Link, useNavigate, useParams} from 'react-router-dom';
-import {ArrowLeft, Download, Eye, Lock, Share2, Trash2} from 'lucide-react';
+import {ArrowLeft, Download, Eye, Lock, RotateCcw, Share2, Trash2, Upload} from 'lucide-react';
 import {AppLayout} from '../components/AppLayout';
 import {ConfirmDialog} from '../components/ConfirmDialog';
 import {DocumentPreviewModal} from '../components/DocumentPreviewModal';
@@ -20,6 +20,11 @@ export function FileDetailPage() {
   const [previewOpen, setPreviewOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [metaName, setMetaName] = useState('');
+  const [metaDesc, setMetaDesc] = useState('');
+  const [metaTags, setMetaTags] = useState('');
+  const [savingMeta, setSavingMeta] = useState(false);
+  const [uploadingVersion, setUploadingVersion] = useState(false);
 
   const loadDetail = useCallback(async () => {
     if (!fileId) return;
@@ -28,6 +33,9 @@ export function FileDetailPage() {
     try {
       const res = await apiClient.get<FileDetail>(`/files/${fileId}`);
       setFile(res.data);
+      setMetaName(res.data.original_filename);
+      setMetaDesc(res.data.description || '');
+      setMetaTags((res.data.tags || []).join(', '));
     } catch (err) {
       setError(extractApiError(err, 'Unable to load file details.'));
     } finally {
@@ -48,6 +56,72 @@ export function FileDetailPage() {
       triggerBlobDownload(res.data, file.original_filename);
     } catch (err) {
       setError(extractApiError(err, 'Decryption or download failed.'));
+    }
+  };
+
+  const handleSaveMetadata = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!file) return;
+    setSavingMeta(true);
+    setError(null);
+    try {
+      await apiClient.patch(`/files/${file.id}`, {
+        original_filename: metaName.trim(),
+        description: metaDesc.trim(),
+        tags: metaTags
+          .split(',')
+          .map((t) => t.trim())
+          .filter(Boolean),
+      });
+      await loadDetail();
+    } catch (err) {
+      setError(extractApiError(err, 'Could not update file metadata.'));
+    } finally {
+      setSavingMeta(false);
+    }
+  };
+
+  const handleVersionUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const selected = e.target.files?.[0];
+    if (!file || !selected) return;
+    setUploadingVersion(true);
+    setError(null);
+    try {
+      const form = new FormData();
+      form.append('file', selected);
+      const res = await apiClient.post<FileDetail>(`/files/${file.id}/versions`, form);
+      setFile(res.data);
+      setMetaName(res.data.original_filename);
+    } catch (err) {
+      setError(extractApiError(err, 'Could not upload new version.'));
+    } finally {
+      setUploadingVersion(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleDownloadVersion = async (versionNumber: number) => {
+    if (!file) return;
+    try {
+      const res = await apiClient.get<Blob>(
+        `/files/${file.id}/versions/${versionNumber}/download`,
+        {responseType: 'blob'},
+      );
+      triggerBlobDownload(res.data, `v${versionNumber}-${file.original_filename}`);
+    } catch (err) {
+      setError(extractApiError(err, 'Could not download version.'));
+    }
+  };
+
+  const handleRestoreVersion = async (versionNumber: number) => {
+    if (!file) return;
+    try {
+      const res = await apiClient.post<FileDetail>(
+        `/files/${file.id}/versions/${versionNumber}/restore`,
+      );
+      setFile(res.data);
+    } catch (err) {
+      setError(extractApiError(err, 'Could not restore version.'));
     }
   };
 
@@ -208,26 +282,114 @@ export function FileDetailPage() {
             </section>
 
             <section className="bg-white border border-slate-200 rounded-lg p-6">
-              <h3 className="text-sm font-semibold text-slate-900 mb-4">Version History</h3>
+              <div className="flex items-center justify-between gap-2 mb-4">
+                <h3 className="text-sm font-semibold text-slate-900">Version History</h3>
+                {(isOwner || file.effective_permission === 'EDITOR') && (
+                  <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 cursor-pointer">
+                    <Upload className="h-3.5 w-3.5" />
+                    {uploadingVersion ? 'Uploading...' : 'Upload New Version'}
+                    <input
+                      type="file"
+                      className="hidden"
+                      disabled={uploadingVersion}
+                      onChange={handleVersionUpload}
+                    />
+                  </label>
+                )}
+              </div>
               <div className="divide-y divide-slate-100 text-xs">
                 {file.versions.map((ver) => (
-                  <div key={ver.id} className="py-2.5 flex items-center justify-between gap-4">
+                  <div key={ver.id} className="py-2.5 flex items-center justify-between gap-3">
                     <div>
                       <p className="font-medium text-slate-900 font-mono">
                         Version {ver.version_number}
+                        {ver.version_number === file.current_version && (
+                          <span className="ml-2 px-1.5 py-0.5 text-[10px] bg-blue-50 text-blue-700 rounded-sm">
+                            Current
+                          </span>
+                        )}
                       </p>
                       <p className="text-slate-500 font-mono tabular-nums">
                         {formatDateTime(ver.created_at)}
                       </p>
                     </div>
-                    <span className="font-mono tabular-nums text-slate-700">
-                      {formatBytes(ver.file_size)}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono tabular-nums text-slate-700">
+                        {formatBytes(ver.file_size)}
+                      </span>
+                      {canDownload && (
+                        <button
+                          type="button"
+                          title="Download this version"
+                          onClick={() => handleDownloadVersion(ver.version_number)}
+                          className="p-1 text-slate-500 hover:text-slate-900 cursor-pointer"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                      {isOwner && ver.version_number !== file.current_version && (
+                        <button
+                          type="button"
+                          title="Restore this version"
+                          onClick={() => handleRestoreVersion(ver.version_number)}
+                          className="p-1 text-slate-500 hover:text-blue-700 cursor-pointer"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
             </section>
           </div>
+
+          {isOwner && (
+            <section className="bg-white border border-slate-200 rounded-lg p-6">
+              <h3 className="text-sm font-semibold text-slate-900 mb-3">File Metadata</h3>
+              <form onSubmit={handleSaveMetadata} className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                <div>
+                  <label className="block text-slate-600 mb-1">Display Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={metaName}
+                    onChange={(e) => setMetaName(e.target.value)}
+                    className="w-full px-3 py-1.5 border border-slate-200 rounded-md"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-600 mb-1">Tags (comma-separated)</label>
+                  <input
+                    type="text"
+                    value={metaTags}
+                    onChange={(e) => setMetaTags(e.target.value)}
+                    placeholder="finance, q4, confidential"
+                    className="w-full px-3 py-1.5 border border-slate-200 rounded-md"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-600 mb-1">Description</label>
+                  <input
+                    type="text"
+                    value={metaDesc}
+                    onChange={(e) => setMetaDesc(e.target.value)}
+                    placeholder="Optional notes"
+                    className="w-full px-3 py-1.5 border border-slate-200 rounded-md"
+                  />
+                </div>
+                <div className="md:col-span-3">
+                  <button
+                    type="submit"
+                    disabled={savingMeta}
+                    className="px-4 py-1.5 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 disabled:opacity-60 cursor-pointer"
+                  >
+                    {savingMeta ? 'Saving...' : 'Save Metadata'}
+                  </button>
+                </div>
+              </form>
+            </section>
+          )}
 
           {isOwner && (
             <section className="bg-white border border-slate-200 rounded-lg p-6">
