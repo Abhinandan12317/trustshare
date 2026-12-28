@@ -42,6 +42,7 @@ class Share(Base):
     download_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     is_revoked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reminder_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
     file = relationship("File", back_populates="shares")

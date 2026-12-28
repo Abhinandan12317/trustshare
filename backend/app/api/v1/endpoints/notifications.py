@@ -3,7 +3,7 @@ import math
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
-from app.core.dependencies import get_current_user
+from app.core.dependencies import get_current_user, require_admin
 from app.database.postgres import get_db
 from app.models.user import User
 from app.schemas.common import MessageResponse, PaginatedMeta, PaginatedResponse
@@ -62,3 +62,13 @@ def mark_notification_read(
 ) -> NotificationItem:
     notif = NotificationService(db).mark_as_read(current_user.id, notification_id)
     return NotificationItem.model_validate(notif)
+
+
+@router.post("/run-expiration-reminders", response_model=MessageResponse)
+def trigger_expiration_reminders(
+    hours_ahead: int = Query(default=24, ge=1, le=168),
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> MessageResponse:
+    reminded = NotificationService(db).send_expiration_reminders(hours_ahead=hours_ahead)
+    return MessageResponse(message=f"Sent expiration reminders for {reminded} expiring share(s).")

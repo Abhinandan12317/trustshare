@@ -1,10 +1,12 @@
 from datetime import datetime, timezone
 
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.constants import PERMISSION_RANK, FileStatus, PermissionLevel
 from app.core.exceptions import AuthorizationError
 from app.models.file import File
+from app.models.organization import FolderShare, TeamFileShare, TeamMember
 from app.models.share import Share
 from app.models.user import User
 from app.repositories.permission_repository import PermissionRepository
@@ -23,34 +25,70 @@ class PermissionService:
     def check_file_ownership(file: File, user: User) -> bool:
         return file.owner_id == user.id
 
+    def _merge_best(
+        self, current: PermissionLevel | None, candidate: PermissionLevel
+    ) -> PermissionLevel:
+        if current is None or PERMISSION_RANK[candidate] > PERMISSION_RANK[current]:
+            return candidate
+        return current
+
+    def _get_user_team_ids(self, user_id: str) -> list[str]:
+        return list(
+            self.db.scalars(select(TeamMember.team_id).where(TeamMember.user_id == user_id)).all()
+        )
+
     def get_effective_permission(self, file: File, user: User) -> PermissionLevel | None:
         if file.status != FileStatus.AVAILABLE.value:
             return None
         if self.check_file_ownership(file, user):
             return PermissionLevel.OWNER
 
+        now = datetime.now(timezone.utc)
         best_level: PermissionLevel | None = None
 
         active_share = self.share_repo.get_active_user_share(file.id, user.id)
         if active_share and self.is_share_usable(active_share, check_downloads=False):
-            lvl = PermissionLevel(active_share.permission_level)
-            if best_level is None or PERMISSION_RANK[lvl] > PERMISSION_RANK[best_level]:
-                best_level = lvl
-            return best_level
+            best_level = self._merge_best(best_level, PermissionLevel(active_share.permission_level))
 
         # Check explicit FilePermission record; if user only ever received access via a share
         # that has since expired or been revoked, do not leave stale access behind.
         explicit = self.perm_repo.get_permission(file.id, user.id)
         if explicit:
-            # Look for any share record between this file and recipient
-            from sqlalchemy import select
             has_any_share = self.db.scalar(
                 select(Share.id).where(Share.file_id == file.id, Share.recipient_id == user.id)
             )
-            if has_any_share:
-                # An expired or revoked share exists and no active share matched above
-                return None
-            return PermissionLevel(explicit.permission_level)
+            if not has_any_share:
+                best_level = self._merge_best(best_level, PermissionLevel(explicit.permission_level))
+
+        # Inherit access from team file shares
+        team_ids = self._get_user_team_ids(user.id)
+        if team_ids:
+            team_shares = self.db.scalars(
+                select(TeamFileShare).where(
+                    TeamFileShare.file_id == file.id,
+                    TeamFileShare.team_id.in_(team_ids),
+                )
+            ).all()
+            for ts in team_shares:
+                exp = self._normalize_dt(ts.expires_at)
+                if exp is None or exp > now:
+                    best_level = self._merge_best(best_level, PermissionLevel(ts.permission_level))
+
+        # Inherit access from shared parent folders (direct user or team)
+        if file.folder_id:
+            clauses = [FolderShare.recipient_user_id == user.id]
+            if team_ids:
+                clauses.append(FolderShare.team_id.in_(team_ids))
+            folder_shares = self.db.scalars(
+                select(FolderShare).where(
+                    FolderShare.folder_id == file.folder_id,
+                    or_(*clauses),
+                )
+            ).all()
+            for fs in folder_shares:
+                exp = self._normalize_dt(fs.expires_at)
+                if exp is None or exp > now:
+                    best_level = self._merge_best(best_level, PermissionLevel(fs.permission_level))
 
         return best_level
 

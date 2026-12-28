@@ -42,6 +42,8 @@ class FileResponse(BaseModel):
     content_type: str
     file_size: int
     category: str
+    description: str | None = None
+    tags: list[str] = []
     storage_provider: str
     status: str
     current_version: int
@@ -73,6 +75,14 @@ class FilePermissionUpdateRequest(BaseModel):
         ...,
         description="Permission level to grant or update (VIEWER, DOWNLOADER, EDITOR).",
     )
+
+
+class FileUpdateRequest(BaseModel):
+    original_filename: str | None = Field(default=None, min_length=1, max_length=255)
+    description: str | None = Field(default=None, max_length=2000)
+    tags: list[str] | None = None
+    folder_id: str | None = None
+    move_to_root: bool = False
 
 
 class DashboardMetricsResponse(BaseModel):

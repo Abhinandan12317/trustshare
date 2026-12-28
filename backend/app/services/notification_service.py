@@ -171,3 +171,59 @@ class NotificationService:
         result = self.db.execute(stmt)
         self.db.commit()
         return int(result.rowcount or 0)
+
+    def send_expiration_reminders(self, hours_ahead: int | None = None) -> int:
+        """Send one-time reminders for active shares expiring within the next `hours_ahead` hours."""
+        from datetime import timedelta
+        from app.models.share import Share
+        from app.models.user import User
+
+        window_hours = hours_ahead if hours_ahead is not None else self.settings.EXPIRATION_REMINDER_HOURS_AHEAD
+        now = datetime.now(timezone.utc)
+        cutoff = now + timedelta(hours=max(1, window_hours))
+
+        stmt = select(Share).where(
+            Share.is_revoked.is_(False),
+            Share.expires_at.is_not(None),
+            Share.expires_at > now,
+            Share.expires_at <= cutoff,
+            Share.reminder_sent_at.is_(None),
+        )
+        expiring_shares = list(self.db.scalars(stmt).all())
+        reminded = 0
+
+        for share in expiring_shares:
+            filename = share.file.original_filename if share.file else "a shared file"
+            exp_str = share.expires_at.strftime("%Y-%m-%d %H:%M UTC") if share.expires_at else "soon"
+
+            creator = self.db.get(User, share.creator_id) if share.creator_id else None
+            if creator:
+                self.create_notification(
+                    user_id=creator.id,
+                    category="SHARE",
+                    title="Share expiring soon",
+                    message=f"Your share for '{filename}' expires at {exp_str}.",
+                    resource_type="share",
+                    resource_id=share.id,
+                    recipient_email=creator.email,
+                    send_email=True,
+                )
+            if share.recipient_id:
+                recipient = self.db.get(User, share.recipient_id)
+                if recipient:
+                    self.create_notification(
+                        user_id=recipient.id,
+                        category="SHARE",
+                        title="Shared file access expiring soon",
+                        message=f"Your access to '{filename}' expires at {exp_str}.",
+                        resource_type="share",
+                        resource_id=share.id,
+                        recipient_email=recipient.email,
+                        send_email=True,
+                    )
+
+            share.reminder_sent_at = now
+            self.db.commit()
+            reminded += 1
+
+        return reminded

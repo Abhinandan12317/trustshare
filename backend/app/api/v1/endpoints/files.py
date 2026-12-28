@@ -14,6 +14,8 @@ from app.schemas.file import (
     FilePermissionItem,
     FilePermissionUpdateRequest,
     FileResponse,
+    FileUpdateRequest,
+    FileVersionResponse,
 )
 from app.services.file_service import FileService
 from app.utils.file_validation import (
@@ -169,4 +171,83 @@ def update_file_permission(
     ip, ua = extract_client_meta(request)
     return FileService(db).update_user_permission(
         current_user, file_id, user_id, payload, ip_address=ip, user_agent=ua
+    )
+
+
+@router.patch("/{file_id}", response_model=FileResponse)
+def update_file_metadata(
+    file_id: str,
+    payload: FileUpdateRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> FileResponse:
+    ip, ua = extract_client_meta(request)
+    return FileService(db).update_file_metadata(
+        current_user, file_id, payload, ip_address=ip, user_agent=ua
+    )
+
+
+@router.get("/{file_id}/versions", response_model=list[FileVersionResponse])
+def list_file_versions(
+    file_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[FileVersionResponse]:
+    return FileService(db).list_versions(current_user, file_id)
+
+
+@router.post("/{file_id}/versions", response_model=FileDetailResponse, status_code=status.HTTP_201_CREATED)
+async def upload_new_file_version(
+    file_id: str,
+    request: Request,
+    file: UploadFile = FastAPIFile(...),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> FileDetailResponse:
+    ip, ua = extract_client_meta(request)
+    return await FileService(db).upload_new_version(
+        current_user, file_id, file, ip_address=ip, user_agent=ua
+    )
+
+
+@router.get("/{file_id}/versions/{version_number}/download")
+def download_file_version(
+    file_id: str,
+    version_number: int,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> StreamingResponse:
+    ip, ua = extract_client_meta(request)
+    file_obj, version, decrypted_stream = FileService(db).decrypt_file_version(
+        current_user, file_id, version_number, ip_address=ip, user_agent=ua
+    )
+    headers = {
+        "Content-Disposition": build_safe_content_disposition(
+            f"v{version_number}-{file_obj.original_filename}"
+        ),
+        "Content-Length": str(version.file_size),
+        "Cache-Control": "no-store, no-cache, must-revalidate, private",
+        "Pragma": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+    }
+    return StreamingResponse(
+        _stream_spooled_file(decrypted_stream),
+        media_type=version.content_type,
+        headers=headers,
+    )
+
+
+@router.post("/{file_id}/versions/{version_number}/restore", response_model=FileDetailResponse)
+def restore_file_version(
+    file_id: str,
+    version_number: int,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> FileDetailResponse:
+    ip, ua = extract_client_meta(request)
+    return FileService(db).restore_version(
+        current_user, file_id, version_number, ip_address=ip, user_agent=ua
     )

@@ -4,6 +4,14 @@ from app.models.file import File
 from app.models.file_version import FileVersion
 from app.models.folder import Folder
 from app.models.notification import Notification
+from app.models.organization import (
+    FolderShare,
+    Organization,
+    OrganizationMember,
+    Team,
+    TeamFileShare,
+    TeamMember,
+)
 from app.models.permission import FilePermission
 from app.models.role import Role
 from app.models.security_alert import SecurityAlert
@@ -22,4 +30,10 @@ __all__ = [
     "Share",
     "Notification",
     "SecurityAlert",
+    "Organization",
+    "OrganizationMember",
+    "Team",
+    "TeamMember",
+    "TeamFileShare",
+    "FolderShare",
 ]

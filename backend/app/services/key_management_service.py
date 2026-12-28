@@ -33,11 +33,18 @@ class LocalMasterKeyProvider(KeyProvider):
     Wire format: 12-byte wrap_nonce || AESGCM(master_key, wrap_nonce, dek, aad=file_id)
     """
 
-    def __init__(self, master_key: bytes, version: str = "v1") -> None:
+    def __init__(
+        self,
+        master_key: bytes,
+        version: str = "v1",
+        previous_keys: dict[str, bytes] | None = None,
+    ) -> None:
         if len(master_key) != DEK_BYTES:
             raise EncryptionError("Master key must be 256 bits (32 bytes).")
         self._master_key = master_key
         self._version = version
+        self._keyring: dict[str, bytes] = dict(previous_keys or {})
+        self._keyring[version] = master_key
 
     @property
     def key_version(self) -> str:
@@ -57,7 +64,8 @@ class LocalMasterKeyProvider(KeyProvider):
             raise EncryptionError("Corrupted wrapped encryption key.")
         wrap_nonce = wrapped_dek[:GCM_NONCE_BYTES]
         ciphertext = wrapped_dek[GCM_NONCE_BYTES:]
-        aesgcm = AESGCM(self._master_key)
+        key_bytes = self._keyring.get(key_version, self._master_key)
+        aesgcm = AESGCM(key_bytes)
         aad = f"trustshare-dek-wrap:{file_id}:{key_version}".encode("utf-8")
         try:
             dek = aesgcm.decrypt(wrap_nonce, ciphertext, aad)
@@ -118,6 +126,7 @@ class KeyManagementService:
                 self._provider = LocalMasterKeyProvider(
                     master_key=settings.get_master_key_bytes(),
                     version=settings.ENCRYPTION_KEY_VERSION,
+                    previous_keys=settings.get_previous_master_keys(),
                 )
 
     @property
@@ -132,3 +141,9 @@ class KeyManagementService:
 
     def unwrap_data_key(self, wrapped_dek: bytes, file_id: str, key_version: str) -> bytes:
         return self._provider.unwrap_data_key(wrapped_dek, file_id, key_version)
+
+    def rewrap_data_key(self, wrapped_dek: bytes, file_id: str, old_key_version: str) -> tuple[bytes, str]:
+        """Unwrap a DEK using its historical key version and re-wrap under the active KEK version."""
+        dek = self.unwrap_data_key(wrapped_dek, file_id, old_key_version)
+        new_wrapped = self.wrap_data_key(dek, file_id)
+        return new_wrapped, self.key_version

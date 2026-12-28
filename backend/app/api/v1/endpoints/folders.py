@@ -5,7 +5,13 @@ from app.core.dependencies import get_current_user
 from app.database.postgres import get_db
 from app.models.user import User
 from app.schemas.common import MessageResponse
-from app.schemas.folder import FolderCreateRequest, FolderResponse
+from app.schemas.folder import (
+    FolderCreateRequest,
+    FolderResponse,
+    FolderShareCreateRequest,
+    FolderShareResponse,
+    FolderUpdateRequest,
+)
 from app.services.folder_service import FolderService
 
 router = APIRouter(prefix="/folders", tags=["Folders"])
@@ -34,6 +40,16 @@ def list_folders(
     )
 
 
+@router.patch("/{folder_id}", response_model=FolderResponse)
+def update_folder(
+    folder_id: str,
+    payload: FolderUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> FolderResponse:
+    return FolderService(db).update_folder(current_user, folder_id, payload)
+
+
 @router.delete("/{folder_id}", response_model=MessageResponse)
 def delete_folder(
     folder_id: str,
@@ -42,3 +58,33 @@ def delete_folder(
 ) -> MessageResponse:
     FolderService(db).delete_folder(current_user, folder_id)
     return MessageResponse(message="Folder deleted successfully.")
+
+
+@router.post("/{folder_id}/shares", response_model=FolderShareResponse, status_code=status.HTTP_201_CREATED)
+def share_folder(
+    folder_id: str,
+    payload: FolderShareCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> FolderShareResponse:
+    return FolderService(db).share_folder(current_user, folder_id, payload)
+
+
+@router.get("/{folder_id}/shares", response_model=list[FolderShareResponse])
+def list_folder_shares(
+    folder_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[FolderShareResponse]:
+    return FolderService(db).list_folder_shares(current_user, folder_id)
+
+
+@router.delete("/{folder_id}/shares/{share_id}", response_model=MessageResponse)
+def revoke_folder_share(
+    folder_id: str,
+    share_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> MessageResponse:
+    FolderService(db).revoke_folder_share(current_user, folder_id, share_id)
+    return MessageResponse(message="Folder share revoked successfully.")

@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, Integer, String, Uuid
+from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, Integer, String, Text, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.constants import FileCategory, FileStatus
@@ -32,6 +32,8 @@ class File(Base):
     content_type: Mapped[str] = mapped_column(String(150), nullable=False)
     file_size: Mapped[int] = mapped_column(BigInteger, nullable=False)
     category: Mapped[str] = mapped_column(String(50), nullable=False, default=FileCategory.OTHER.value)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    tags: Mapped[str | None] = mapped_column(String(500), nullable=True)
     storage_provider: Mapped[str] = mapped_column(String(32), nullable=False)
     storage_object_key: Mapped[str] = mapped_column(String(512), unique=True, nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default=FileStatus.UPLOADING.value, index=True)

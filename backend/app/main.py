@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -12,6 +13,23 @@ from app.database.postgres import SessionLocal, check_postgres_health
 from app.database.redis import redis_store
 from app.database.seed import seed_roles
 from app.middleware.security_headers import SecurityHeadersMiddleware
+from app.services.notification_service import NotificationService
+
+
+async def _expiration_reminder_loop(interval_minutes: int) -> None:
+    await asyncio.sleep(30)
+    while True:
+        try:
+            db = SessionLocal()
+            try:
+                count = NotificationService(db).send_expiration_reminders()
+                if count > 0:
+                    logger.info("Sent %d share expiration reminder(s).", count)
+            finally:
+                db.close()
+        except Exception as exc:
+            logger.warning("Expiration reminder check skipped: %s", exc)
+        await asyncio.sleep(max(1, interval_minutes) * 60)
 
 
 @asynccontextmanager
@@ -39,7 +57,20 @@ async def lifespan(_app: FastAPI):
     except Exception as exc:
         logger.warning("Redis startup connection warning: %s", exc)
 
+    reminder_task = None
+    if settings.EXPIRATION_REMINDER_INTERVAL_MINUTES > 0:
+        reminder_task = asyncio.create_task(
+            _expiration_reminder_loop(settings.EXPIRATION_REMINDER_INTERVAL_MINUTES)
+        )
+
     yield
+
+    if reminder_task is not None:
+        reminder_task.cancel()
+        try:
+            await reminder_task
+        except asyncio.CancelledError:
+            pass
 
     mongo_store.close()
     redis_store.close()
