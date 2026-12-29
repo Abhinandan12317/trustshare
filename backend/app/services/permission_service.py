@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app.core.constants import PERMISSION_RANK, FileStatus, PermissionLevel
+from app.core.constants import PERMISSION_RANK, FileStatus, PermissionLevel, RoleName
 from app.core.exceptions import AuthorizationError
 from app.models.file import File
 from app.models.organization import FolderShare, TeamFileShare, TeamMember
@@ -90,6 +90,10 @@ class PermissionService:
                 if exp is None or exp > now:
                     best_level = self._merge_best(best_level, PermissionLevel(fs.permission_level))
 
+        # Guests are strictly view-only: they can only receive and preview shared files.
+        if best_level is not None and user.role and user.role.name == RoleName.GUEST.value:
+            return PermissionLevel.VIEWER
+
         return best_level
 
     def check_user_permission(
@@ -104,9 +108,13 @@ class PermissionService:
         return self.check_user_permission(file, user, PermissionLevel.VIEWER)
 
     def can_download_file(self, file: File, user: User) -> bool:
+        if user.role and user.role.name == RoleName.GUEST.value:
+            return False
         return self.check_user_permission(file, user, PermissionLevel.DOWNLOADER)
 
     def can_share_file(self, file: File, user: User) -> bool:
+        if user.role and user.role.name in {RoleName.SUPER_ADMIN.value, RoleName.GUEST.value}:
+            return False
         return self.check_file_ownership(file, user)
 
     def can_delete_file(self, file: File, user: User) -> bool:

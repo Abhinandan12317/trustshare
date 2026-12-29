@@ -53,3 +53,29 @@ class PasswordChangeRequest(BaseModel):
     current_password: str = Field(..., min_length=1, max_length=128)
     new_password: str = Field(..., min_length=8, max_length=128)
 
+
+class RoleRequestCreate(BaseModel):
+    requested_role: str = Field(..., description="Organization Admin or Manager")
+    reason: str | None = Field(default=None, max_length=1000)
+
+
+class RoleRequestReviewRequest(BaseModel):
+    decision: str = Field(..., pattern="^(APPROVED|REJECTED)$")
+    review_note: str | None = Field(default=None, max_length=1000)
+
+
+class RoleRequestResponse(BaseModel):
+    id: str
+    user_id: str
+    user_name: str
+    user_email: str
+    current_role: str
+    requested_role: str
+    reason: str | None
+    status: str
+    reviewed_by: str | None
+    reviewer_name: str | None = None
+    review_note: str | None
+    created_at: datetime
+    reviewed_at: datetime | None
+

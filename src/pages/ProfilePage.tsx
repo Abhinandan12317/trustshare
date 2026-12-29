@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React, {useCallback, useEffect, useState} from 'react';
 import {useNavigate} from 'react-router-dom';
 import {AppLayout} from '../components/AppLayout';
 import {useAuth} from '../context/AuthContext';
@@ -33,6 +33,52 @@ export function ProfilePage() {
   const [disableCode, setDisableCode] = useState('');
   const [mfaBusy, setMfaBusy] = useState(false);
   const [mfaError, setMfaError] = useState<string | null>(null);
+
+  // Role request state (Organization Admin / Manager require Super Admin approval)
+  const [requestedRole, setRequestedRole] = useState<'Organization Admin' | 'Manager'>('Manager');
+  const [roleReason, setRoleReason] = useState('');
+  const [roleReqBusy, setRoleReqBusy] = useState(false);
+  const [roleRequests, setRoleRequests] = useState<
+    Array<{
+      id: string;
+      requested_role: string;
+      status: string;
+      reason: string | null;
+      review_note: string | null;
+      created_at: string;
+    }>
+  >([]);
+
+  const loadRoleRequests = useCallback(async () => {
+    try {
+      const res = await apiClient.get('/users/role-requests/me');
+      setRoleRequests(res.data);
+    } catch {
+      // non-blocking
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadRoleRequests();
+  }, [loadRoleRequests]);
+
+  const handleSubmitRoleRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRoleReqBusy(true);
+    try {
+      await apiClient.post('/users/role-requests', {
+        requested_role: requestedRole,
+        reason: roleReason.trim() || null,
+      });
+      setRoleReason('');
+      showToast(`Role request for ${requestedRole} submitted for admin approval.`, 'success');
+      await loadRoleRequests();
+    } catch (err) {
+      showToast(extractApiError(err, 'Could not submit role request.'), 'error');
+    } finally {
+      setRoleReqBusy(false);
+    }
+  };
 
   const handleStartMfa = async () => {
     setMfaError(null);
@@ -375,6 +421,83 @@ export function ProfilePage() {
               </form>
             )}
           </section>
+
+          {user?.role.name !== 'Super Admin' && (
+            <section className="bg-white border border-slate-200 rounded-lg p-6">
+              <h2 className="text-sm font-semibold text-slate-900">
+                Request Organization Admin or Manager Role
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Elevated roles require approval from a Platform Administrator (Super Admin).
+              </p>
+
+              <form onSubmit={handleSubmitRoleRequest} className="mt-4 space-y-3 max-w-md">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Requested Role
+                  </label>
+                  <select
+                    value={requestedRole}
+                    onChange={(e) =>
+                      setRequestedRole(e.target.value as 'Organization Admin' | 'Manager')
+                    }
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-md text-slate-900"
+                  >
+                    <option value="Manager">Manager</option>
+                    <option value="Organization Admin">Organization Admin</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Justification (optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={roleReason}
+                    onChange={(e) => setRoleReason(e.target.value)}
+                    placeholder="e.g. Leading the Security Engineering team"
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md text-slate-900"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={roleReqBusy}
+                  className="px-4 py-2 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 disabled:opacity-60 cursor-pointer"
+                >
+                  {roleReqBusy ? 'Submitting...' : 'Submit Role Request'}
+                </button>
+              </form>
+
+              {roleRequests.length > 0 && (
+                <div className="mt-5 pt-4 border-t border-slate-100 divide-y divide-slate-100 text-xs">
+                  {roleRequests.map((req) => (
+                    <div key={req.id} className="py-2 flex items-center justify-between gap-4">
+                      <div>
+                        <span className="font-semibold text-slate-900">{req.requested_role}</span>
+                        <span className="ml-2 text-slate-500 font-mono">
+                          {formatDateTime(req.created_at)}
+                        </span>
+                        {req.review_note && (
+                          <p className="text-slate-600 mt-0.5">Admin note: {req.review_note}</p>
+                        )}
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 text-[11px] font-medium rounded-sm ${
+                          req.status === 'APPROVED'
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : req.status === 'REJECTED'
+                              ? 'bg-red-50 text-red-700'
+                              : 'bg-amber-50 text-amber-800'
+                        }`}
+                      >
+                        {req.status}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
         </div>
 
         <section className="bg-white border border-slate-200 rounded-lg p-6 self-start">

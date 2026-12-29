@@ -14,6 +14,7 @@ from app.models.organization import (
 )
 from app.models.permission import FilePermission
 from app.models.role import Role
+from app.models.role_request import RoleRequest
 from app.models.security_alert import SecurityAlert
 from app.models.share import Share
 from app.models.user import User
@@ -36,4 +37,5 @@ __all__ = [
     "TeamMember",
     "TeamFileShare",
     "FolderShare",
+    "RoleRequest",
 ]

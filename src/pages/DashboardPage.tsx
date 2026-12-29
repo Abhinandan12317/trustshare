@@ -9,7 +9,8 @@ import type {DashboardMetrics, Folder, UserAnalytics} from '../types/api';
 import {formatBytes, formatDateTime, triggerBlobDownload} from '../utils/format';
 
 export function DashboardPage() {
-  const {refreshUser} = useAuth();
+  const {refreshUser, user} = useAuth();
+  const isGuest = user?.role.name === 'Guest';
   const [metrics, setMetrics] = useState<DashboardMetrics | null>(null);
   const [userAnalytics, setUserAnalytics] = useState<UserAnalytics | null>(null);
   const [folders, setFolders] = useState<Folder[]>([]);
@@ -148,15 +149,19 @@ export function DashboardPage() {
                   <FileText className="h-8 w-8 text-slate-300 mx-auto mb-3" />
                   <p className="text-sm font-medium text-slate-900">No encrypted files yet</p>
                   <p className="text-xs text-slate-500 mt-1 mb-4">
-                    Upload a document to encrypt it with a unique AES-256-GCM key.
+                    {isGuest
+                      ? 'Guest accounts can only view files shared with them under Shared Files.'
+                      : 'Upload a document to encrypt it with a unique AES-256-GCM key.'}
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => setUploadOpen(true)}
-                    className="px-4 py-2 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 cursor-pointer"
-                  >
-                    Upload First File
-                  </button>
+                  {!isGuest && (
+                    <button
+                      type="button"
+                      onClick={() => setUploadOpen(true)}
+                      className="px-4 py-2 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 cursor-pointer"
+                    >
+                      Upload First File
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="divide-y divide-slate-100">
@@ -184,15 +189,17 @@ export function DashboardPage() {
                         </div>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => handleDownload(file.id, file.original_filename)}
-                          className="p-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-md cursor-pointer"
-                          title="Decrypt and download"
-                          aria-label={`Download ${file.original_filename}`}
-                        >
-                          <Download className="h-4 w-4" />
-                        </button>
+                        {!isGuest && (
+                          <button
+                            type="button"
+                            onClick={() => handleDownload(file.id, file.original_filename)}
+                            className="p-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-md cursor-pointer"
+                            title="Decrypt and download"
+                            aria-label={`Download ${file.original_filename}`}
+                          >
+                            <Download className="h-4 w-4" />
+                          </button>
+                        )}
                         <Link
                           to={`/files/${file.id}`}
                           className="px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 rounded-md hover:bg-slate-50 whitespace-nowrap"

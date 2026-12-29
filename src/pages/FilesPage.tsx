@@ -23,7 +23,9 @@ import {formatBytes, formatDateShort, triggerBlobDownload} from '../utils/format
 const CATEGORIES = ['All', 'Document', 'Spreadsheet', 'Presentation', 'Image', 'Archive', 'Code', 'Text'];
 
 export function FilesPage() {
-  const {refreshUser} = useAuth();
+  const {refreshUser, user} = useAuth();
+  const isGuest = user?.role.name === 'Guest';
+  const isSuperAdmin = user?.role.name === 'Super Admin';
   const [folders, setFolders] = useState<Folder[]>([]);
   const [allFolders, setAllFolders] = useState<Folder[]>([]);
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
@@ -226,14 +228,16 @@ export function FilesPage() {
             ))}
           </select>
 
-          <button
-            type="button"
-            onClick={() => setNewFolderOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <FolderPlus className="h-3.5 w-3.5" />
-            New Folder
-          </button>
+          {!isGuest && (
+            <button
+              type="button"
+              onClick={() => setNewFolderOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <FolderPlus className="h-3.5 w-3.5" />
+              New Folder
+            </button>
+          )}
         </div>
       </div>
 
@@ -320,17 +324,21 @@ export function FilesPage() {
                     <FileText className="h-8 w-8 text-slate-300 mx-auto mb-2" />
                     <p className="text-sm font-medium text-slate-900">No files found</p>
                     <p className="text-xs text-slate-500 mt-1 mb-4">
-                      {search.trim() || category !== 'All'
-                        ? 'Try adjusting your search query or category filter.'
-                        : 'Upload a file into this folder to protect it with AES-256-GCM.'}
+                      {isGuest
+                        ? 'Guest accounts can only view files shared with them under Shared Files.'
+                        : search.trim() || category !== 'All'
+                          ? 'Try adjusting your search query or category filter.'
+                          : 'Upload a file into this folder to protect it with AES-256-GCM.'}
                     </p>
-                    <button
-                      type="button"
-                      onClick={() => setUploadOpen(true)}
-                      className="px-4 py-2 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 cursor-pointer"
-                    >
-                      Upload File
-                    </button>
+                    {!isGuest && (
+                      <button
+                        type="button"
+                        onClick={() => setUploadOpen(true)}
+                        className="px-4 py-2 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 cursor-pointer"
+                      >
+                        Upload File
+                      </button>
+                    )}
                   </td>
                 </tr>
               ) : (
@@ -362,33 +370,39 @@ export function FilesPage() {
                     </td>
                     <td className="py-3 px-4 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => handleDownload(file)}
-                          className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded cursor-pointer"
-                          title="Decrypt and download"
-                          aria-label={`Download ${file.original_filename}`}
-                        >
-                          <Download className="h-4 w-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setShareTarget(file)}
-                          className="p-1.5 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded cursor-pointer"
-                          title="Share file"
-                          aria-label={`Share ${file.original_filename}`}
-                        >
-                          <Share2 className="h-4 w-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeleteFileTarget(file)}
-                          className="p-1.5 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded cursor-pointer"
-                          title="Delete file"
-                          aria-label={`Delete ${file.original_filename}`}
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
+                        {!isGuest && (
+                          <button
+                            type="button"
+                            onClick={() => handleDownload(file)}
+                            className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded cursor-pointer"
+                            title="Decrypt and download"
+                            aria-label={`Download ${file.original_filename}`}
+                          >
+                            <Download className="h-4 w-4" />
+                          </button>
+                        )}
+                        {!isGuest && !isSuperAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => setShareTarget(file)}
+                            className="p-1.5 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded cursor-pointer"
+                            title="Share file"
+                            aria-label={`Share ${file.original_filename}`}
+                          >
+                            <Share2 className="h-4 w-4" />
+                          </button>
+                        )}
+                        {!isGuest && (
+                          <button
+                            type="button"
+                            onClick={() => setDeleteFileTarget(file)}
+                            className="p-1.5 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded cursor-pointer"
+                            title="Delete file"
+                            aria-label={`Delete ${file.original_filename}`}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>

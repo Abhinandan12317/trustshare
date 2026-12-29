@@ -12,6 +12,7 @@ from app.core.exceptions import StorageOperationError
 from app.integrations.aws_s3 import create_s3_client
 
 SPOOLED_MEM_LIMIT = 4 * 1024 * 1024
+StreamType = BinaryIO | SpooledTemporaryFile[bytes]
 
 
 class StorageProvider(ABC):
@@ -23,11 +24,11 @@ class StorageProvider(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def upload_encrypted_file(self, object_key: str, data_stream: BinaryIO, content_length: int) -> None:
+    def upload_encrypted_file(self, object_key: str, data_stream: StreamType, content_length: int) -> None:
         raise NotImplementedError
 
     @abstractmethod
-    def download_encrypted_file(self, object_key: str) -> BinaryIO:
+    def download_encrypted_file(self, object_key: str) -> StreamType:
         raise NotImplementedError
 
     @abstractmethod
@@ -55,7 +56,7 @@ class S3StorageProvider(StorageProvider):
     def provider_name(self) -> str:
         return "s3"
 
-    def upload_encrypted_file(self, object_key: str, data_stream: BinaryIO, content_length: int) -> None:
+    def upload_encrypted_file(self, object_key: str, data_stream: StreamType, content_length: int) -> None:
         try:
             settings = get_settings()
             data_stream.seek(0)
@@ -73,7 +74,7 @@ class S3StorageProvider(StorageProvider):
         except (BotoCoreError, ClientError) as exc:
             raise StorageOperationError("Failed to upload encrypted object to AWS S3.") from exc
 
-    def download_encrypted_file(self, object_key: str) -> BinaryIO:
+    def download_encrypted_file(self, object_key: str) -> StreamType:
         try:
             response = self.client.get_object(Bucket=self.bucket_name, Key=object_key)
             spooled = SpooledTemporaryFile(max_size=SPOOLED_MEM_LIMIT, mode="w+b")
@@ -145,14 +146,14 @@ class LocalEncryptedStorageProvider(StorageProvider):
             raise StorageOperationError("Storage path escaped confined vault boundary.")
         return target
 
-    def upload_encrypted_file(self, object_key: str, data_stream: BinaryIO, content_length: int) -> None:
+    def upload_encrypted_file(self, object_key: str, data_stream: StreamType, content_length: int) -> None:
         target = self._resolve_confined_path(object_key)
         target.parent.mkdir(parents=True, exist_ok=True)
         data_stream.seek(0)
         with open(target, "wb") as f:
             shutil.copyfileobj(data_stream, f, length=1024 * 1024)
 
-    def download_encrypted_file(self, object_key: str) -> BinaryIO:
+    def download_encrypted_file(self, object_key: str) -> StreamType:
         target = self._resolve_confined_path(object_key)
         if not target.is_file():
             raise StorageOperationError("Encrypted object missing from storage vault.")
@@ -194,10 +195,10 @@ class StorageService:
     def provider_name(self) -> str:
         return self._provider.provider_name
 
-    def upload_encrypted_file(self, object_key: str, data_stream: BinaryIO, content_length: int) -> None:
+    def upload_encrypted_file(self, object_key: str, data_stream: StreamType, content_length: int) -> None:
         self._provider.upload_encrypted_file(object_key, data_stream, content_length)
 
-    def download_encrypted_file(self, object_key: str) -> BinaryIO:
+    def download_encrypted_file(self, object_key: str) -> StreamType:
         return self._provider.download_encrypted_file(object_key)
 
     def delete_file(self, object_key: str) -> None:

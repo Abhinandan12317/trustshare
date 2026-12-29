@@ -4,11 +4,14 @@ import {Ban, Download, Eye, Info, Link2, Users} from 'lucide-react';
 import {AppLayout} from '../components/AppLayout';
 import {ConfirmDialog} from '../components/ConfirmDialog';
 import {DocumentPreviewModal} from '../components/DocumentPreviewModal';
+import {useAuth} from '../context/AuthContext';
 import {apiClient, extractApiError} from '../services/apiClient';
 import type {PermissionLevel, ShareItem, ShareListResponse} from '../types/api';
 import {formatBytes, formatDateTime, triggerBlobDownload} from '../utils/format';
 
 export function SharedPage() {
+  const {user} = useAuth();
+  const isGuest = user?.role.name === 'Guest';
   const [tab, setTab] = useState<'with_me' | 'by_me'>('with_me');
   const [statusFilter, setStatusFilter] = useState<'active' | 'revoked' | 'all'>('active');
   const [shares, setShares] = useState<ShareListResponse>({shared_by_me: [], shared_with_me: []});
@@ -265,7 +268,7 @@ export function SharedPage() {
                             >
                               <Info className="h-4 w-4" />
                             </Link>
-                            {share.permission_level !== 'VIEWER' && !isExpired && !share.is_revoked && (
+                            {!isGuest && share.permission_level !== 'VIEWER' && !isExpired && !share.is_revoked && (
                               <button
                                 type="button"
                                 onClick={() => handleDownload(share)}
@@ -306,7 +309,7 @@ export function SharedPage() {
           contentType={previewTarget.file_content_type}
           fileSize={previewTarget.file_size}
           previewUrl={`/files/${previewTarget.file_id}/preview`}
-          canDownload={previewTarget.permission_level !== 'VIEWER'}
+          canDownload={!isGuest && previewTarget.permission_level !== 'VIEWER'}
           onDownload={() => void handleDownload(previewTarget)}
         />
       )}

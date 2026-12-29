@@ -30,13 +30,14 @@ interface AppLayoutProps {
 }
 
 export function AppLayout({title, breadcrumb, onQuickUpload, children}: AppLayoutProps) {
-  const {user, logout} = useAuth();
+  const {user, logout, refreshUser} = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
 
   const isAdmin = Boolean(user && ADMIN_ROLES.has(user.role.name));
+  const isGuest = user?.role.name === 'Guest';
   const usedPct = user
     ? Math.min(100, Math.round((user.storage_used_bytes / Math.max(1, user.storage_quota_bytes)) * 100))
     : 0;
@@ -52,10 +53,18 @@ export function AppLayout({title, breadcrumb, onQuickUpload, children}: AppLayou
       .catch(() => {
         // non-blocking
       });
+    // Keep role, quota, and permissions synchronized (e.g. after admin approves a role request)
+    if (
+      location.pathname === '/dashboard' ||
+      location.pathname === '/profile' ||
+      location.pathname === '/notifications'
+    ) {
+      void refreshUser().catch(() => {});
+    }
     return () => {
       active = false;
     };
-  }, [user, location.pathname]);
+  }, [user?.id, location.pathname, refreshUser]);
 
   const navItems = [
     {to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard},
@@ -220,24 +229,25 @@ export function AppLayout({title, breadcrumb, onQuickUpload, children}: AppLayou
                 <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-blue-700" />
               )}
             </Link>
-            {onQuickUpload ? (
-              <button
-                type="button"
-                onClick={onQuickUpload}
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Upload className="h-3.5 w-3.5" />
-                Upload File
-              </button>
-            ) : (
-              <Link
-                to="/files"
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
-              >
-                <Upload className="h-3.5 w-3.5" />
-                Upload File
-              </Link>
-            )}
+            {!isGuest &&
+              (onQuickUpload ? (
+                <button
+                  type="button"
+                  onClick={onQuickUpload}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  Upload File
+                </button>
+              ) : (
+                <Link
+                  to="/files"
+                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  Upload File
+                </Link>
+              ))}
           </div>
         </header>
 

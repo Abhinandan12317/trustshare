@@ -1,6 +1,7 @@
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from app.core.constants import RoleName
 from app.core.exceptions import AuthorizationError, ConflictError, ResourceNotFoundError, ValidationError
 from app.models.folder import Folder
 from app.models.organization import FolderShare, Team, TeamMember
@@ -37,6 +38,8 @@ class FolderService:
         )
 
     def create_folder(self, current_user: User, payload: FolderCreateRequest) -> FolderResponse:
+        if current_user.role and current_user.role.name == RoleName.GUEST.value:
+            raise AuthorizationError("Guest accounts cannot create folders.")
         clean_name = sanitize_folder_name(payload.name)
 
         if payload.parent_folder_id:
@@ -167,6 +170,12 @@ class FolderService:
     def share_folder(
         self, current_user: User, folder_id: str, payload: FolderShareCreateRequest
     ) -> FolderShareResponse:
+        if current_user.role and current_user.role.name == RoleName.SUPER_ADMIN.value:
+            raise AuthorizationError(
+                "Platform Administrators cannot share folders. Admins only monitor and control platform access."
+            )
+        if current_user.role and current_user.role.name == RoleName.GUEST.value:
+            raise AuthorizationError("Guest accounts cannot share folders.")
         folder = self.folder_repo.get_by_id(folder_id)
         if not folder:
             raise ResourceNotFoundError("Folder not found.")

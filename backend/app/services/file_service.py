@@ -580,6 +580,8 @@ class FileService:
         ip_address: str | None = None,
         user_agent: str | None = None,
     ) -> FileResponse:
+        if current_user.role and current_user.role.name == RoleName.GUEST.value:
+            raise AuthorizationError("Guest accounts cannot modify file metadata.")
         file_obj = self.file_repo.get_by_id(file_id)
         if not file_obj or file_obj.status != FileStatus.AVAILABLE.value:
             raise ResourceNotFoundError("File not found.")
@@ -637,6 +639,8 @@ class FileService:
         ip_address: str | None = None,
         user_agent: str | None = None,
     ) -> FileDetailResponse:
+        if current_user.role and current_user.role.name == RoleName.GUEST.value:
+            raise AuthorizationError("Guest accounts cannot upload file versions.")
         file_obj = self.file_repo.get_by_id(file_id)
         if not file_obj or file_obj.status != FileStatus.AVAILABLE.value:
             raise ResourceNotFoundError("File not found.")

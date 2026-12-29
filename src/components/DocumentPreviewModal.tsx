@@ -1,5 +1,5 @@
 import {useEffect, useState} from 'react';
-import {Download, FileWarning, Loader2, ShieldAlert, X} from 'lucide-react';
+import {Download, ExternalLink, FileWarning, Loader2, ShieldAlert, X} from 'lucide-react';
 import {apiClient} from '../services/apiClient';
 import {formatBytes} from '../utils/format';
 
@@ -23,6 +23,24 @@ const TEXT_TYPES = new Set([
   'application/json',
 ]);
 
+function inferMimeType(contentType: string, fileName: string): string {
+  const raw = (contentType || '').split(';')[0].trim().toLowerCase();
+  if (raw && raw !== 'application/octet-stream') {
+    return raw;
+  }
+  const lower = fileName.toLowerCase();
+  if (lower.endsWith('.pdf')) return 'application/pdf';
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.gif')) return 'image/gif';
+  if (lower.endsWith('.txt')) return 'text/plain';
+  if (lower.endsWith('.md')) return 'text/markdown';
+  if (lower.endsWith('.csv')) return 'text/csv';
+  if (lower.endsWith('.json')) return 'application/json';
+  return raw || 'application/octet-stream';
+}
+
 export function DocumentPreviewModal({
   isOpen,
   onClose,
@@ -39,7 +57,7 @@ export function DocumentPreviewModal({
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [textContent, setTextContent] = useState<string | null>(null);
 
-  const normalizedType = contentType.split(';')[0].trim().toLowerCase();
+  const normalizedType = inferMimeType(contentType, fileName);
   const isPdf = normalizedType === 'application/pdf';
   const isImage = normalizedType.startsWith('image/');
   const isText = TEXT_TYPES.has(normalizedType);
@@ -59,35 +77,50 @@ export function DocumentPreviewModal({
 
     const fetchPreview = async () => {
       try {
+        let rawBlob: Blob;
+        let responseContentType = '';
+
         if (isPublicLink) {
           const resp = await fetch(previewUrl, {method: 'GET', cache: 'no-store'});
+          responseContentType = (resp.headers.get('content-type') || '').toLowerCase();
           if (!resp.ok) {
             let msg = 'Unable to load preview for this link.';
             try {
               const data = await resp.json();
               if (data?.error?.message) msg = data.error.message;
+              else if (data?.detail) msg = data.detail;
             } catch {
               // ignore non-json error body
             }
             throw new Error(msg);
           }
-          const blob = await resp.blob();
-          if (revoked) return;
-          if (isText) {
-            setTextContent(await blob.text());
-          } else {
-            createdUrl = URL.createObjectURL(blob);
-            setBlobUrl(createdUrl);
-          }
+          rawBlob = await resp.blob();
         } else {
           const res = await apiClient.get<Blob>(previewUrl, {responseType: 'blob'});
-          if (revoked) return;
-          if (isText) {
-            setTextContent(await res.data.text());
-          } else {
-            createdUrl = URL.createObjectURL(res.data);
-            setBlobUrl(createdUrl);
-          }
+          responseContentType = String(res.headers['content-type'] || '').toLowerCase();
+          rawBlob = res.data;
+        }
+
+        if (revoked) return;
+
+        // Detect accidental HTML SPA fallback (e.g. wrong API base URL returning index.html)
+        if (responseContentType.includes('text/html') && !normalizedType.includes('html')) {
+          throw new Error(
+            'Preview endpoint returned HTML instead of file data. Check VITE_API_BASE_URL configuration.',
+          );
+        }
+
+        if (rawBlob.size === 0) {
+          throw new Error('The decrypted file stream is empty.');
+        }
+
+        if (isText) {
+          setTextContent(await rawBlob.text());
+        } else {
+          // Force explicit MIME type so Chrome/Edge always activate the PDF/image renderer
+          const typedBlob = new Blob([rawBlob], {type: normalizedType});
+          createdUrl = URL.createObjectURL(typedBlob);
+          setBlobUrl(createdUrl);
         }
       } catch (err: unknown) {
         if (revoked) return;
@@ -107,9 +140,11 @@ export function DocumentPreviewModal({
         URL.revokeObjectURL(createdUrl);
       }
     };
-  }, [isOpen, isSupported, isText, isPublicLink, previewUrl]);
+  }, [isOpen, isSupported, isText, isPublicLink, previewUrl, normalizedType]);
 
   if (!isOpen) return null;
+
+  const pdfSrc = blobUrl ? `${blobUrl}${canDownload ? '' : '#toolbar=0&navpanes=0'}` : null;
 
   return (
     <div
@@ -118,7 +153,7 @@ export function DocumentPreviewModal({
       aria-modal="true"
       aria-label={`Preview ${fileName}`}
     >
-      <div className="bg-white border border-slate-200 rounded-md w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden shadow-xl">
+      <div className="bg-white border border-slate-200 rounded-md w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden shadow-xl">
         <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-4 shrink-0">
           <div className="min-w-0">
             <h2 className="text-sm font-semibold text-slate-900 truncate">{fileName}</h2>
@@ -129,6 +164,17 @@ export function DocumentPreviewModal({
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
+            {canDownload && blobUrl && (
+              <a
+                href={blobUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                Open Tab
+              </a>
+            )}
             {canDownload && onDownload && (
               <button
                 type="button"
@@ -161,7 +207,7 @@ export function DocumentPreviewModal({
         )}
 
         <div
-          className="flex-1 min-h-[380px] bg-slate-100 overflow-auto flex items-center justify-center p-4"
+          className="flex-1 h-[72vh] min-h-[380px] bg-slate-100 overflow-auto flex items-center justify-center p-4"
           onContextMenu={!canDownload ? (e) => e.preventDefault() : undefined}
         >
           {!isSupported ? (
@@ -185,22 +231,29 @@ export function DocumentPreviewModal({
               <p className="text-sm font-medium text-red-700">Preview blocked or unavailable</p>
               <p className="text-xs text-slate-600">{error}</p>
             </div>
-          ) : isPdf && blobUrl ? (
-            <iframe
-              title={fileName}
-              src={`${blobUrl}${canDownload ? '' : '#toolbar=0&navpanes=0'}`}
-              className="w-full h-[68vh] bg-white border border-slate-200 rounded-md"
-            />
+          ) : isPdf && pdfSrc ? (
+            <object
+              data={pdfSrc}
+              type="application/pdf"
+              aria-label={fileName}
+              className="w-full h-full bg-white border border-slate-200 rounded-md"
+            >
+              <iframe
+                title={fileName}
+                src={pdfSrc}
+                className="w-full h-full bg-white border border-slate-200 rounded-md"
+              />
+            </object>
           ) : isImage && blobUrl ? (
             <img
               src={blobUrl}
               alt={fileName}
               draggable={canDownload}
-              className="max-h-[68vh] max-w-full object-contain rounded-md border border-slate-200 bg-white select-none"
+              className="max-h-full max-w-full object-contain rounded-md border border-slate-200 bg-white select-none"
             />
           ) : isText && textContent !== null ? (
             <pre
-              className={`w-full h-[68vh] overflow-auto bg-white border border-slate-200 rounded-md p-5 text-xs font-mono text-slate-800 whitespace-pre-wrap leading-relaxed ${
+              className={`w-full h-full overflow-auto bg-white border border-slate-200 rounded-md p-5 text-xs font-mono text-slate-800 whitespace-pre-wrap leading-relaxed ${
                 !canDownload ? 'select-none' : ''
               }`}
             >

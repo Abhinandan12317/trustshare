@@ -5,6 +5,7 @@ import {AppLayout} from '../components/AppLayout';
 import {ConfirmDialog} from '../components/ConfirmDialog';
 import {DocumentPreviewModal} from '../components/DocumentPreviewModal';
 import {ShareModal} from '../components/ShareModal';
+import {useAuth} from '../context/AuthContext';
 import {apiClient, extractApiError} from '../services/apiClient';
 import type {FileDetail, PermissionLevel} from '../types/api';
 import {formatBytes, formatDateTime, triggerBlobDownload} from '../utils/format';
@@ -12,6 +13,9 @@ import {formatBytes, formatDateTime, triggerBlobDownload} from '../utils/format'
 export function FileDetailPage() {
   const {fileId} = useParams<{fileId: string}>();
   const navigate = useNavigate();
+  const {user} = useAuth();
+  const isSuperAdmin = user?.role.name === 'Super Admin';
+  const isGuest = user?.role.name === 'Guest';
 
   const [file, setFile] = useState<FileDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -150,10 +154,12 @@ export function FileDetailPage() {
   };
 
   const isOwner = file?.effective_permission === 'OWNER';
+  const canShare = isOwner && !isSuperAdmin && !isGuest;
   const canDownload =
-    file?.effective_permission === 'OWNER' ||
-    file?.effective_permission === 'EDITOR' ||
-    file?.effective_permission === 'DOWNLOADER';
+    !isGuest &&
+    (file?.effective_permission === 'OWNER' ||
+      file?.effective_permission === 'EDITOR' ||
+      file?.effective_permission === 'DOWNLOADER');
 
   return (
     <AppLayout title={file?.original_filename || 'File Details'} breadcrumb="Files / Details">
@@ -210,16 +216,18 @@ export function FileDetailPage() {
                   Decrypt &amp; Download
                 </button>
               )}
-              {isOwner && (
+              {isOwner && !isGuest && (
                 <>
-                  <button
-                    type="button"
-                    onClick={() => setShareOpen(true)}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 whitespace-nowrap cursor-pointer"
-                  >
-                    <Share2 className="h-3.5 w-3.5" />
-                    Share
-                  </button>
+                  {canShare && (
+                    <button
+                      type="button"
+                      onClick={() => setShareOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+                    >
+                      <Share2 className="h-3.5 w-3.5" />
+                      Share
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setDeleteOpen(true)}

@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.constants import ADMIN_ROLES, FileStatus
+from app.core.constants import ADMIN_ROLES, FileStatus, PermissionLevel, RoleName
 from app.core.dependencies import get_current_user
 from app.core.exceptions import (
     AuthorizationError,
@@ -540,6 +540,12 @@ def share_file_with_team(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> TeamFileShareResponse:
+    if current_user.role and current_user.role.name == RoleName.SUPER_ADMIN.value:
+        raise AuthorizationError(
+            "Platform Administrators cannot share files. Admins only monitor and control platform access."
+        )
+    if current_user.role and current_user.role.name == RoleName.GUEST.value:
+        raise AuthorizationError("Guest accounts cannot share files.")
     _require_org_member(db, org_id, current_user)
     team = db.scalar(select(Team).where(Team.id == team_id, Team.organization_id == org_id))
     if not team:
@@ -709,3 +715,113 @@ def get_team_activity(
         or e.get("actor_id") in member_ids
     ][:limit]
     return {"team_id": team.id, "team_name": team.name, "events": filtered}
+
+
+@router.post("/{org_id}/files", response_model=MessageResponse, status_code=status.HTTP_201_CREATED)
+def share_file_with_organization(
+    org_id: str,
+    payload: TeamFileShareCreateRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> MessageResponse:
+    """Share an owned file with all members of the organization (Org Admin, Manager, Employee)."""
+    from app.models.permission import FilePermission
+    from app.models.share import Share
+
+    if current_user.role and current_user.role.name == RoleName.SUPER_ADMIN.value:
+        raise AuthorizationError(
+            "Platform Administrators cannot share files. Admins only monitor and control platform access."
+        )
+    if current_user.role and current_user.role.name == RoleName.GUEST.value:
+        raise AuthorizationError("Guest accounts cannot share files.")
+
+    org, _ = _require_org_member(db, org_id, current_user)
+    file_obj = db.get(File, payload.file_id)
+    if not file_obj or file_obj.status != FileStatus.AVAILABLE.value:
+        raise ResourceNotFoundError("File not found.")
+    if file_obj.owner_id != current_user.id:
+        raise AuthorizationError("Only the file owner can share this file with the organization.")
+
+    member_ids = [
+        uid
+        for uid in db.scalars(
+            select(OrganizationMember.user_id).where(OrganizationMember.organization_id == org_id)
+        ).all()
+        if uid != current_user.id
+    ]
+    shared_count = 0
+    for uid in member_ids:
+        target = db.get(User, uid)
+        if not target or not target.is_active:
+            continue
+        effective_perm = (
+            PermissionLevel.VIEWER.value
+            if target.role and target.role.name == RoleName.GUEST.value
+            else payload.permission_level.value
+        )
+        existing_share = db.scalar(
+            select(Share).where(
+                Share.file_id == file_obj.id,
+                Share.recipient_id == uid,
+                Share.is_revoked.is_(False),
+            )
+        )
+        if existing_share:
+            existing_share.permission_level = effective_perm
+            existing_share.expires_at = payload.expires_at
+        else:
+            db.add(
+                Share(
+                    file_id=file_obj.id,
+                    creator_id=current_user.id,
+                    recipient_id=uid,
+                    permission_level=effective_perm,
+                    expires_at=payload.expires_at,
+                )
+            )
+        existing_perm = db.scalar(
+            select(FilePermission).where(
+                FilePermission.file_id == file_obj.id,
+                FilePermission.user_id == uid,
+            )
+        )
+        if existing_perm:
+            existing_perm.permission_level = effective_perm
+        else:
+            db.add(
+                FilePermission(
+                    file_id=file_obj.id,
+                    user_id=uid,
+                    permission_level=effective_perm,
+                    granted_by=current_user.id,
+                )
+            )
+        NotificationService(db).create_notification(
+            user_id=uid,
+            category="SHARE",
+            title=f"Shared in {org.name}",
+            message=f"{current_user.full_name} shared '{file_obj.original_filename}' with {org.name} ({effective_perm}).",
+            resource_type="file",
+            resource_id=file_obj.id,
+        )
+        shared_count += 1
+
+    db.commit()
+    ip, ua = extract_client_meta(request)
+    ActivityService().record(
+        action="ORGANIZATION_FILE_SHARED",
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        resource_type="organization",
+        resource_id=org.id,
+        ip_address=ip,
+        user_agent=ua,
+        details={
+            "file_id": file_obj.id,
+            "filename": file_obj.original_filename,
+            "members_shared": shared_count,
+            "permission_level": payload.permission_level.value,
+        },
+    )
+    return MessageResponse(message=f"Shared '{file_obj.original_filename}' with {shared_count} member(s) in {org.name}.")

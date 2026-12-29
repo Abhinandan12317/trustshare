@@ -28,7 +28,7 @@ SPOOLED_MEM_LIMIT = 4 * 1024 * 1024  # Keep small files in RAM, spill large file
 
 @dataclass
 class EncryptedArtifact:
-    ciphertext_stream: SpooledTemporaryFile
+    ciphertext_stream: SpooledTemporaryFile[bytes]
     ciphertext_size: int
     plaintext_size: int
     plaintext_sha256: str
@@ -88,7 +88,7 @@ class EncryptionService:
 
     def encrypt_file(
         self,
-        plaintext_stream: BinaryIO,
+        plaintext_stream: BinaryIO | SpooledTemporaryFile[bytes],
         file_id: str,
         chunk_size: int = DEFAULT_CHUNK_SIZE_BYTES,
     ) -> EncryptedArtifact:
@@ -164,7 +164,7 @@ class EncryptionService:
 
     def decrypt_file(
         self,
-        encrypted_stream: BinaryIO,
+        encrypted_stream: BinaryIO | SpooledTemporaryFile[bytes],
         file_id: str,
         wrapped_dek: bytes,
         base_nonce: bytes,

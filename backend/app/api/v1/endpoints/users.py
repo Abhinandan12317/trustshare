@@ -10,6 +10,9 @@ from app.models.user import User
 from app.schemas.common import MessageResponse, PaginatedMeta, PaginatedResponse
 from app.schemas.user import (
     PasswordChangeRequest,
+    RoleRequestCreate,
+    RoleRequestResponse,
+    RoleRequestReviewRequest,
     RoleResponse,
     UserResponse,
     UserRoleUpdateRequest,
@@ -122,3 +125,45 @@ def update_user_status(
 ) -> UserResponse:
     ip, ua = extract_client_meta(request)
     return UserService(db).update_user_status(current_user, user_id, payload, ip_address=ip, user_agent=ua)
+
+
+@router.post("/role-requests", response_model=RoleRequestResponse, status_code=201)
+def create_role_request(
+    payload: RoleRequestCreate,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> RoleRequestResponse:
+    ip, ua = extract_client_meta(request)
+    return UserService(db).create_role_request(current_user, payload, ip_address=ip, user_agent=ua)
+
+
+@router.get("/role-requests/me", response_model=list[RoleRequestResponse])
+def list_my_role_requests(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[RoleRequestResponse]:
+    return UserService(db).list_my_role_requests(current_user)
+
+
+@router.get("/role-requests", response_model=list[RoleRequestResponse])
+def list_all_role_requests(
+    status: str | None = Query(default=None, max_length=24),
+    current_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> list[RoleRequestResponse]:
+    return UserService(db).list_all_role_requests(current_user, status_filter=status)
+
+
+@router.post("/role-requests/{request_id}/review", response_model=RoleRequestResponse)
+def review_role_request(
+    request_id: str,
+    payload: RoleRequestReviewRequest,
+    request: Request,
+    current_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> RoleRequestResponse:
+    ip, ua = extract_client_meta(request)
+    return UserService(db).review_role_request(
+        current_user, request_id, payload, ip_address=ip, user_agent=ua
+    )

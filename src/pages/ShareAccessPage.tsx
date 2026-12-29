@@ -6,6 +6,8 @@ import {apiClient, extractApiError} from '../services/apiClient';
 import type {ShareAccessInfo} from '../types/api';
 import {formatBytes, formatDateTime, triggerBlobDownload} from '../utils/format';
 
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/+$/, '');
+
 export function ShareAccessPage() {
   const {token} = useParams<{token: string}>();
   const [info, setInfo] = useState<ShareAccessInfo | null>(null);
@@ -154,7 +156,7 @@ export function ShareAccessPage() {
           fileName={info.file_name}
           contentType={info.content_type}
           fileSize={info.file_size}
-          previewUrl={`/api/v1/shares/access/${encodeURIComponent(token)}/preview`}
+          previewUrl={`${API_BASE}/shares/access/${encodeURIComponent(token)}/preview`}
           canDownload={info.can_download}
           onDownload={() => void handleDownload()}
           isPublicLink

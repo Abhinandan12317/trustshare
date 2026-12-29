@@ -3,7 +3,7 @@ from tempfile import SpooledTemporaryFile
 
 from sqlalchemy.orm import Session
 
-from app.core.constants import PermissionLevel
+from app.core.constants import PermissionLevel, RoleName
 from app.core.exceptions import AuthorizationError, ConflictError, ResourceNotFoundError, ValidationError
 from app.core.security import generate_secure_share_token, hash_token
 from app.models.file import File
@@ -138,6 +138,13 @@ class SharingService:
         ip_address: str | None = None,
         user_agent: str | None = None,
     ) -> ShareCreatedResponse:
+        if current_user.role and current_user.role.name == RoleName.SUPER_ADMIN.value:
+            raise AuthorizationError(
+                "Platform Administrators cannot share files. Admins only monitor and control platform access."
+            )
+        if current_user.role and current_user.role.name == RoleName.GUEST.value:
+            raise AuthorizationError("Guest accounts cannot share files.")
+
         file_obj = self.file_repo.get_by_id(payload.file_id)
         if not file_obj:
             raise ResourceNotFoundError("File not found.")
@@ -171,6 +178,7 @@ class SharingService:
 
         if payload.is_link_share:
             plaintext_token, token_hash = generate_secure_share_token()
+            effective_perm = payload.permission_level.value
         else:
             recipient = self.user_repo.get_by_email(str(payload.recipient_email).strip().lower())
             if not recipient:
@@ -182,11 +190,18 @@ class SharingService:
             recipient_id = recipient.id
             recipient_obj = recipient
 
+            # Guests can only receive VIEWER (preview-only) access
+            effective_perm = (
+                PermissionLevel.VIEWER.value
+                if recipient.role and recipient.role.name == RoleName.GUEST.value
+                else payload.permission_level.value
+            )
+
             # Synchronize explicit FilePermission entry for recipient
             self.perm_repo.upsert_permission(
                 file_id=file_obj.id,
                 user_id=recipient.id,
-                permission_level=payload.permission_level.value,
+                permission_level=effective_perm,
                 granted_by=current_user.id,
             )
 
@@ -195,7 +210,7 @@ class SharingService:
             creator_id=current_user.id,
             recipient_id=recipient_id,
             token_hash=token_hash,
-            permission_level=payload.permission_level.value,
+            permission_level=effective_perm,
             expires_at=expires_at,
             max_downloads=payload.max_downloads,
         )

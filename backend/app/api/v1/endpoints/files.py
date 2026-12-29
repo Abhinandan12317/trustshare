@@ -113,7 +113,6 @@ def preview_file(
         "Cache-Control": "no-store, no-cache, must-revalidate, private",
         "Pragma": "no-cache",
         "X-Content-Type-Options": "nosniff",
-        "Content-Security-Policy": "frame-ancestors 'self'",
     }
     return StreamingResponse(
         _stream_spooled_file(decrypted_stream),

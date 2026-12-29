@@ -1,5 +1,6 @@
 import React, {useEffect, useState} from 'react';
-import {Check, Copy, Link2, Users, X} from 'lucide-react';
+import {Building2, Check, Copy, Link2, Users, X} from 'lucide-react';
+import {useAuth} from '../context/AuthContext';
 import {apiClient, extractApiError} from '../services/apiClient';
 import type {
   FileItem,
@@ -14,17 +15,37 @@ interface ShareModalProps {
   onShared?: (share: ShareCreatedResponse) => void;
 }
 
+interface OrgOption {
+  id: string;
+  name: string;
+}
+
+interface TeamOption {
+  id: string;
+  name: string;
+}
+
+type ShareMode = 'user' | 'link' | 'org' | 'team';
+
 export function ShareModal({file, onClose, onShared}: ShareModalProps) {
-  const [mode, setMode] = useState<'user' | 'link'>('user');
+  const {user} = useAuth();
+  const [mode, setMode] = useState<ShareMode>('user');
   const [recipientEmail, setRecipientEmail] = useState('');
   const [collaborators, setCollaborators] = useState<UserSearchItem[]>([]);
+  const [orgs, setOrgs] = useState<OrgOption[]>([]);
+  const [selectedOrgId, setSelectedOrgId] = useState('');
+  const [teams, setTeams] = useState<TeamOption[]>([]);
+  const [selectedTeamId, setSelectedTeamId] = useState('');
   const [permission, setPermission] = useState<PermissionLevel>('DOWNLOADER');
   const [expiresHours, setExpiresHours] = useState<string>('24');
   const [maxDownloads, setMaxDownloads] = useState<string>('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [createdShare, setCreatedShare] = useState<ShareCreatedResponse | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+
+  const isRestrictedRole = user?.role.name === 'Super Admin' || user?.role.name === 'Guest';
 
   useEffect(() => {
     if (!file || mode !== 'user') return;
@@ -44,6 +65,43 @@ export function ShareModal({file, onClose, onShared}: ShareModalProps) {
       window.clearTimeout(timer);
     };
   }, [file, mode, recipientEmail]);
+
+  useEffect(() => {
+    if (!file || (mode !== 'org' && mode !== 'team')) return;
+    let active = true;
+    apiClient
+      .get<OrgOption[]>('/organizations/')
+      .then((res) => {
+        if (!active) return;
+        setOrgs(res.data);
+        if (res.data.length > 0 && !selectedOrgId) {
+          setSelectedOrgId(res.data[0].id);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [file, mode, selectedOrgId]);
+
+  useEffect(() => {
+    if (!file || mode !== 'team' || !selectedOrgId) {
+      setTeams([]);
+      return;
+    }
+    let active = true;
+    apiClient
+      .get<TeamOption[]>(`/organizations/${selectedOrgId}/teams`)
+      .then((res) => {
+        if (!active) return;
+        setTeams(res.data);
+        setSelectedTeamId(res.data[0]?.id || '');
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [file, mode, selectedOrgId]);
 
   if (!file) return null;
 
@@ -66,9 +124,41 @@ export function ShareModal({file, onClose, onShared}: ShareModalProps) {
       setError('Enter or select a recipient email address.');
       return;
     }
+    if ((mode === 'org' || mode === 'team') && !selectedOrgId) {
+      setError('Select an organization first.');
+      return;
+    }
+    if (mode === 'team' && !selectedTeamId) {
+      setError('Select a team first.');
+      return;
+    }
 
     setSubmitting(true);
     try {
+      const expiresAt =
+        expiresHours && Number(expiresHours) > 0
+          ? new Date(Date.now() + Number(expiresHours) * 3600 * 1000).toISOString()
+          : null;
+
+      if (mode === 'org') {
+        const res = await apiClient.post<{message: string}>(
+          `/organizations/${selectedOrgId}/files`,
+          {file_id: file.id, permission_level: permission, expires_at: expiresAt},
+        );
+        setSuccessMessage(res.data.message);
+        return;
+      }
+
+      if (mode === 'team') {
+        await apiClient.post(`/organizations/${selectedOrgId}/teams/${selectedTeamId}/files`, {
+          file_id: file.id,
+          permission_level: permission,
+          expires_at: expiresAt,
+        });
+        setSuccessMessage(`Shared '${file.original_filename}' with the selected team.`);
+        return;
+      }
+
       const payload: Record<string, unknown> = {
         file_id: file.id,
         is_link_share: mode === 'link',
@@ -96,6 +186,7 @@ export function ShareModal({file, onClose, onShared}: ShareModalProps) {
 
   const handleClose = () => {
     setCreatedShare(null);
+    setSuccessMessage(null);
     setRecipientEmail('');
     setError(null);
     onClose();
@@ -114,7 +205,7 @@ export function ShareModal({file, onClose, onShared}: ShareModalProps) {
               Share {file.original_filename}
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Grant controlled access to a teammate or create a temporary expiring link.
+              Share individually, with your organization or team, or via temporary link.
             </p>
           </div>
           <button
@@ -127,18 +218,28 @@ export function ShareModal({file, onClose, onShared}: ShareModalProps) {
           </button>
         </div>
 
-        {createdShare ? (
+        {isRestrictedRole ? (
+          <div className="mt-5 p-4 bg-amber-50 border border-amber-200 rounded-md text-xs text-amber-900">
+            {user?.role.name === 'Super Admin'
+              ? 'Platform Administrators cannot share files. Admins monitor activity, review role requests, and control platform access.'
+              : 'Guest accounts cannot share files. Guests can only receive and view shared files.'}
+          </div>
+        ) : createdShare || successMessage ? (
           <div className="mt-5 space-y-4">
             <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-md">
               <p className="text-sm font-medium text-emerald-900">
-                {createdShare.is_link_share
-                  ? 'Temporary access link generated'
-                  : `Shared with ${createdShare.recipient_email}`}
+                {successMessage
+                  ? successMessage
+                  : createdShare?.is_link_share
+                    ? 'Temporary access link generated'
+                    : `Shared with ${createdShare?.recipient_email}`}
               </p>
-              <p className="text-xs text-emerald-700 mt-1">
-                Permission: {createdShare.permission_level}
-                {createdShare.max_downloads ? ` · Max downloads: ${createdShare.max_downloads}` : ''}
-              </p>
+              {createdShare && (
+                <p className="text-xs text-emerald-700 mt-1">
+                  Permission: {createdShare.permission_level}
+                  {createdShare.max_downloads ? ` · Max downloads: ${createdShare.max_downloads}` : ''}
+                </p>
+              )}
             </div>
 
             {generatedUrl && (
@@ -177,37 +278,30 @@ export function ShareModal({file, onClose, onShared}: ShareModalProps) {
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="mt-5 space-y-4">
-            <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-md">
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('user');
-                  setError(null);
-                }}
-                className={`flex items-center justify-center gap-2 py-2 text-xs font-medium rounded transition-colors cursor-pointer ${
-                  mode === 'user'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Users className="h-3.5 w-3.5" />
-                User-to-User
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('link');
-                  setError(null);
-                }}
-                className={`flex items-center justify-center gap-2 py-2 text-xs font-medium rounded transition-colors cursor-pointer ${
-                  mode === 'link'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Link2 className="h-3.5 w-3.5" />
-                Temporary Link
-              </button>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 bg-slate-100 rounded-md">
+              {[
+                {id: 'user' as ShareMode, label: 'User', Icon: Users},
+                {id: 'org' as ShareMode, label: 'Org', Icon: Building2},
+                {id: 'team' as ShareMode, label: 'Team', Icon: Users},
+                {id: 'link' as ShareMode, label: 'Link', Icon: Link2},
+              ].map(({id, label, Icon}) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => {
+                    setMode(id);
+                    setError(null);
+                  }}
+                  className={`flex items-center justify-center gap-1.5 py-2 text-xs font-medium rounded transition-colors cursor-pointer ${
+                    mode === id
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  {label}
+                </button>
+              ))}
             </div>
 
             {mode === 'user' && (
@@ -220,7 +314,7 @@ export function ShareModal({file, onClose, onShared}: ShareModalProps) {
                   value={recipientEmail}
                   onChange={(e) => setRecipientEmail(e.target.value)}
                   placeholder="colleague@company.com"
-                  className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-md text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-md text-slate-900"
                 />
                 {collaborators.length > 0 && (
                   <div className="mt-2 max-h-28 overflow-y-auto border border-slate-200 rounded-md divide-y divide-slate-100">
@@ -235,6 +329,45 @@ export function ShareModal({file, onClose, onShared}: ShareModalProps) {
                         <span className="text-slate-500 font-mono">{collab.email}</span>
                       </button>
                     ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {(mode === 'org' || mode === 'team') && (
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                    Organization
+                  </label>
+                  <select
+                    value={selectedOrgId}
+                    onChange={(e) => setSelectedOrgId(e.target.value)}
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-md text-slate-900"
+                  >
+                    {orgs.length === 0 && <option value="">No organizations found</option>}
+                    {orgs.map((o) => (
+                      <option key={o.id} value={o.id}>
+                        {o.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {mode === 'team' && (
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1.5">Team</label>
+                    <select
+                      value={selectedTeamId}
+                      onChange={(e) => setSelectedTeamId(e.target.value)}
+                      className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-md text-slate-900"
+                    >
+                      {teams.length === 0 && <option value="">No teams in this organization</option>}
+                      {teams.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 )}
               </div>
@@ -270,20 +403,22 @@ export function ShareModal({file, onClose, onShared}: ShareModalProps) {
                   <option value="">No Expiration</option>
                 </select>
               </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                  Max Downloads
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  max={10000}
-                  value={maxDownloads}
-                  onChange={(e) => setMaxDownloads(e.target.value)}
-                  placeholder="Unlimited"
-                  className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-md text-slate-900 font-mono tabular-nums"
-                />
-              </div>
+              {(mode === 'user' || mode === 'link') && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                    Max Downloads
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={10000}
+                    value={maxDownloads}
+                    onChange={(e) => setMaxDownloads(e.target.value)}
+                    placeholder="Unlimited"
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-md text-slate-900 font-mono tabular-nums"
+                  />
+                </div>
+              )}
             </div>
 
             {error && (
@@ -306,10 +441,14 @@ export function ShareModal({file, onClose, onShared}: ShareModalProps) {
                 className="px-4 py-2 text-sm font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
               >
                 {submitting
-                  ? 'Creating...'
+                  ? 'Sharing...'
                   : mode === 'link'
                     ? 'Generate Share Link'
-                    : 'Share With User'}
+                    : mode === 'org'
+                      ? 'Share With Organization'
+                      : mode === 'team'
+                        ? 'Share With Team'
+                        : 'Share With User'}
               </button>
             </div>
           </form>

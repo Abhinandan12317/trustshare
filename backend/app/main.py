@@ -96,6 +96,7 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-Requested-With"],
+        expose_headers=["Content-Disposition", "Content-Type", "Content-Length"],
     )
 
     register_exception_handlers(app)

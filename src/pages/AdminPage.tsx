@@ -1,4 +1,5 @@
 import {useCallback, useEffect, useState} from 'react';
+import {useSearchParams} from 'react-router-dom';
 import {
   Bar,
   BarChart,
@@ -28,16 +29,47 @@ import type {
 } from '../types/api';
 import {formatBytes, formatDateShort, formatDateTime} from '../utils/format';
 
-type AdminTab = 'users' | 'security' | 'alerts' | 'audit' | 'storage';
+type AdminTab = 'users' | 'requests' | 'security' | 'alerts' | 'audit' | 'storage';
+
+const VALID_TABS: AdminTab[] = ['users', 'requests', 'security', 'alerts', 'audit', 'storage'];
 
 export function AdminPage() {
   const {user: currentUser} = useAuth();
   const {showToast} = useToast();
-  const [tab, setTab] = useState<AdminTab>('users');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialTab = searchParams.get('tab') as AdminTab | null;
+  const highlightedId = searchParams.get('highlight');
+  const [tab, setTab] = useState<AdminTab>(
+    initialTab && VALID_TABS.includes(initialTab) ? initialTab : 'users',
+  );
+
+  useEffect(() => {
+    const paramTab = searchParams.get('tab') as AdminTab | null;
+    if (paramTab && VALID_TABS.includes(paramTab) && paramTab !== tab) {
+      setTab(paramTab);
+    }
+  }, [searchParams, tab]);
+
+  const selectTab = (next: AdminTab) => {
+    setTab(next);
+    setSearchParams({tab: next}, {replace: true});
+  };
 
   // Users tab state
   const [users, setUsers] = useState<User[]>([]);
   const [roles, setRoles] = useState<Role[]>([]);
+  const [roleRequests, setRoleRequests] = useState<
+    Array<{
+      id: string;
+      user_name: string;
+      user_email: string;
+      current_role: string;
+      requested_role: string;
+      reason: string | null;
+      status: string;
+      created_at: string;
+    }>
+  >([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -193,13 +225,37 @@ export function AdminPage() {
     }
   }, []);
 
+  const loadRoleRequests = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await apiClient.get('/users/role-requests');
+      setRoleRequests(res.data);
+    } catch (err) {
+      setError(extractApiError(err, 'Failed to load role requests.'));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const handleReviewRoleRequest = async (reqId: string, decision: 'APPROVED' | 'REJECTED') => {
+    try {
+      await apiClient.post(`/users/role-requests/${reqId}/review`, {decision});
+      showToast(`Role request ${decision.toLowerCase()}.`, 'success');
+      await loadRoleRequests();
+    } catch (err) {
+      showToast(extractApiError(err, 'Could not review role request.'), 'error');
+    }
+  };
+
   useEffect(() => {
     if (tab === 'users') void loadUsers();
+    else if (tab === 'requests') void loadRoleRequests();
     else if (tab === 'security') void loadSecurity();
     else if (tab === 'alerts') void loadAlerts();
     else if (tab === 'audit') void loadAudit();
     else if (tab === 'storage') void loadStorage();
-  }, [tab, loadUsers, loadSecurity, loadAlerts, loadAudit, loadStorage]);
+  }, [tab, loadUsers, loadRoleRequests, loadSecurity, loadAlerts, loadAudit, loadStorage]);
 
   const handleRoleChange = async (userId: string, roleId: string) => {
     setError(null);
@@ -233,8 +289,10 @@ export function AdminPage() {
     }
   };
 
+  const isSuperAdmin = currentUser?.role.name === 'Super Admin';
   const tabs: Array<{id: AdminTab; label: string}> = [
     {id: 'users', label: 'Users & Roles'},
+    ...(isSuperAdmin ? [{id: 'requests' as AdminTab, label: 'Role Requests'}] : []),
     {id: 'security', label: 'Security Dashboard'},
     {id: 'alerts', label: 'Security Alerts'},
     {id: 'audit', label: 'Audit Logs'},
@@ -248,7 +306,7 @@ export function AdminPage() {
           <button
             key={t.id}
             type="button"
-            onClick={() => setTab(t.id)}
+            onClick={() => selectTab(t.id)}
             className={`px-3.5 py-1.5 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
               tab === t.id ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
             }`}
@@ -262,6 +320,87 @@ export function AdminPage() {
         <div className="mb-5 p-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-md">
           {error}
         </div>
+      )}
+
+      {tab === 'requests' && (
+        <section className="bg-white border border-slate-200 rounded-md overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">
+                Organization Admin &amp; Manager Role Requests
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Approve or reject elevated role requests submitted by users.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void loadRoleRequests()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 rounded-md hover:bg-slate-50 cursor-pointer"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Refresh
+            </button>
+          </div>
+          <div className="divide-y divide-slate-100 text-xs">
+            {roleRequests.length === 0 ? (
+              <p className="p-8 text-center text-slate-500">No role requests submitted yet.</p>
+            ) : (
+              roleRequests.map((req) => (
+                <div
+                  key={req.id}
+                  className={`p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 ${
+                    highlightedId === req.id ? 'bg-blue-50/70 ring-1 ring-inset ring-blue-300' : ''
+                  }`}
+                >
+                  <div>
+                    <p className="font-semibold text-slate-900">
+                      {req.user_name}{' '}
+                      <span className="font-mono font-normal text-slate-500">
+                        ({req.user_email})
+                      </span>
+                    </p>
+                    <p className="text-slate-600 mt-0.5">
+                      Current: <span className="font-medium">{req.current_role}</span> → Requested:{' '}
+                      <span className="font-semibold text-blue-700">{req.requested_role}</span>
+                    </p>
+                    {req.reason && <p className="text-slate-500 mt-0.5">Reason: {req.reason}</p>}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {req.status === 'PENDING' ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void handleReviewRoleRequest(req.id, 'APPROVED')}
+                          className="px-3 py-1.5 text-xs font-medium text-white bg-emerald-700 rounded-md hover:bg-emerald-800 cursor-pointer"
+                        >
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleReviewRoleRequest(req.id, 'REJECTED')}
+                          className="px-3 py-1.5 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-md hover:bg-red-100 cursor-pointer"
+                        >
+                          Reject
+                        </button>
+                      </>
+                    ) : (
+                      <span
+                        className={`px-2 py-0.5 text-[11px] font-medium rounded-sm ${
+                          req.status === 'APPROVED'
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : 'bg-red-50 text-red-700'
+                        }`}
+                      >
+                        {req.status}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </section>
       )}
 
       {tab === 'users' && (
@@ -492,7 +631,12 @@ export function AdminPage() {
               </div>
             ) : (
               alerts.map((alert) => (
-                <div key={alert.id} className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div
+                  key={alert.id}
+                  className={`p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
+                    highlightedId === alert.id ? 'bg-blue-50/70 ring-1 ring-inset ring-blue-300' : ''
+                  }`}
+                >
                   <div className="space-y-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
                       <span
