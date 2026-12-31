@@ -3,7 +3,7 @@ import {Building2, Plus, Trash2, Users} from 'lucide-react';
 import {AppLayout} from '../components/AppLayout';
 import {useToast} from '../context/ToastContext';
 import {apiClient, extractApiError} from '../services/apiClient';
-import type {FileItem, PaginatedResponse, PermissionLevel} from '../types/api';
+import type {FileItem, PaginatedResponse, PermissionLevel, UserSearchItem} from '../types/api';
 import {formatBytes, formatDateTime} from '../utils/format';
 
 interface Organization {
@@ -76,8 +76,11 @@ export function OrganizationsPage() {
   const [newOrgDesc, setNewOrgDesc] = useState('');
   const [memberEmail, setMemberEmail] = useState('');
   const [memberRole, setMemberRole] = useState<'ADMIN' | 'MEMBER'>('MEMBER');
+  const [orgCandidates, setOrgCandidates] = useState<UserSearchItem[]>([]);
   const [newTeamName, setNewTeamName] = useState('');
   const [teamMemberEmail, setTeamMemberEmail] = useState('');
+  const [teamMemberRole, setTeamMemberRole] = useState<'LEAD' | 'MEMBER'>('MEMBER');
+  const [teamCandidates, setTeamCandidates] = useState<UserSearchItem[]>([]);
   const [shareFileId, setShareFileId] = useState('');
   const [sharePerm, setSharePerm] = useState<PermissionLevel>('VIEWER');
 
@@ -137,6 +140,55 @@ export function OrganizationsPage() {
     }
   }, [selectedOrg, selectedTeam, loadTeamDetails]);
 
+  useEffect(() => {
+    if (!selectedOrg) {
+      setOrgCandidates([]);
+      return;
+    }
+    let active = true;
+    const timer = window.setTimeout(() => {
+      apiClient
+        .get<UserSearchItem[]>(`/organizations/${selectedOrg.id}/member-candidates`, {
+          params: {q: memberEmail},
+        })
+        .then((res) => {
+          if (active) setOrgCandidates(res.data);
+        })
+        .catch(() => {
+          if (active) setOrgCandidates([]);
+        });
+    }, 180);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [selectedOrg, memberEmail, members.length]);
+
+  useEffect(() => {
+    if (!selectedOrg || !selectedTeam) {
+      setTeamCandidates([]);
+      return;
+    }
+    let active = true;
+    const timer = window.setTimeout(() => {
+      apiClient
+        .get<UserSearchItem[]>(
+          `/organizations/${selectedOrg.id}/teams/${selectedTeam.id}/member-candidates`,
+          {params: {q: teamMemberEmail}},
+        )
+        .then((res) => {
+          if (active) setTeamCandidates(res.data);
+        })
+        .catch(() => {
+          if (active) setTeamCandidates([]);
+        });
+    }, 180);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [selectedOrg, selectedTeam, teamMemberEmail, teamMembers.length]);
+
   const handleCreateOrg = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newOrgName.trim()) return;
@@ -190,12 +242,40 @@ export function OrganizationsPage() {
     try {
       await apiClient.post(`/organizations/${selectedOrg.id}/teams/${selectedTeam.id}/members`, {
         email: teamMemberEmail.trim(),
+        team_role: teamMemberRole,
       });
       setTeamMemberEmail('');
       showToast('Member added to team.', 'success');
       await loadTeamDetails(selectedOrg.id, selectedTeam.id);
     } catch (err) {
       showToast(extractApiError(err, 'Could not add team member.'), 'error');
+    }
+  };
+
+  const handleOrgMemberRoleChange = async (userId: string, nextRole: 'ADMIN' | 'MEMBER') => {
+    if (!selectedOrg) return;
+    try {
+      await apiClient.patch(`/organizations/${selectedOrg.id}/members/${userId}`, {
+        org_role: nextRole,
+      });
+      showToast(`Organization member role updated to ${nextRole}.`, 'success');
+      await loadOrgDetails(selectedOrg.id);
+    } catch (err) {
+      showToast(extractApiError(err, 'Could not update member role.'), 'error');
+    }
+  };
+
+  const handleTeamMemberRoleChange = async (userId: string, nextRole: 'LEAD' | 'MEMBER') => {
+    if (!selectedOrg || !selectedTeam) return;
+    try {
+      await apiClient.patch(
+        `/organizations/${selectedOrg.id}/teams/${selectedTeam.id}/members/${userId}`,
+        {team_role: nextRole},
+      );
+      showToast(`Team member role updated to ${nextRole}.`, 'success');
+      await loadTeamDetails(selectedOrg.id, selectedTeam.id);
+    } catch (err) {
+      showToast(extractApiError(err, 'Could not update team member role.'), 'error');
     }
   };
 
@@ -299,40 +379,74 @@ export function OrganizationsPage() {
             <>
               <section className="bg-white border border-slate-200 rounded-lg p-5">
                 <h2 className="text-sm font-semibold text-slate-900">{selectedOrg.name} — Members</h2>
-                <form onSubmit={handleAddOrgMember} className="mt-3 flex flex-wrap gap-2">
-                  <input
-                    type="email"
-                    required
-                    value={memberEmail}
-                    onChange={(e) => setMemberEmail(e.target.value)}
-                    placeholder="user@company.com"
-                    className="flex-1 min-w-[200px] px-3 py-1.5 text-xs border border-slate-200 rounded-md"
-                  />
-                  <select
-                    value={memberRole}
-                    onChange={(e) => setMemberRole(e.target.value as 'ADMIN' | 'MEMBER')}
-                    className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-md bg-white"
-                  >
-                    <option value="MEMBER">Member</option>
-                    <option value="ADMIN">Admin</option>
-                  </select>
-                  <button
-                    type="submit"
-                    className="px-3 py-1.5 text-xs font-medium text-white bg-slate-900 rounded-md cursor-pointer"
-                  >
-                    Add Member
-                  </button>
+                <form onSubmit={handleAddOrgMember} className="mt-3 space-y-2">
+                  <div className="flex flex-wrap gap-2">
+                    <input
+                      type="text"
+                      required
+                      value={memberEmail}
+                      onChange={(e) => setMemberEmail(e.target.value)}
+                      placeholder="Search user by name or email..."
+                      className="flex-1 min-w-[200px] px-3 py-1.5 text-xs border border-slate-200 rounded-md"
+                    />
+                    <select
+                      value={memberRole}
+                      onChange={(e) => setMemberRole(e.target.value as 'ADMIN' | 'MEMBER')}
+                      className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-md bg-white"
+                    >
+                      <option value="MEMBER">Member</option>
+                      <option value="ADMIN">Admin</option>
+                    </select>
+                    <button
+                      type="submit"
+                      className="px-3 py-1.5 text-xs font-medium text-white bg-slate-900 rounded-md cursor-pointer"
+                    >
+                      Add Member
+                    </button>
+                  </div>
+                  {orgCandidates.length > 0 && (
+                    <div className="max-h-32 overflow-y-auto border border-slate-200 rounded-md divide-y divide-slate-100 bg-slate-50/50">
+                      {orgCandidates.map((cand) => (
+                        <button
+                          key={cand.id}
+                          type="button"
+                          onClick={() => setMemberEmail(cand.email)}
+                          className="w-full px-3 py-1.5 text-left text-xs hover:bg-white flex items-center justify-between gap-2 cursor-pointer"
+                        >
+                          <span className="font-medium text-slate-800 truncate">
+                            {cand.full_name}
+                            <span className="ml-1.5 text-[11px] text-slate-500">({cand.role_name})</span>
+                          </span>
+                          <span className="text-slate-500 font-mono shrink-0">{cand.email}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </form>
                 <div className="mt-3 divide-y divide-slate-100 text-xs">
                   {members.map((m) => (
-                    <div key={m.id} className="py-2 flex items-center justify-between">
-                      <div>
+                    <div key={m.id} className="py-2 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
                         <span className="font-medium text-slate-900">{m.full_name}</span>
                         <span className="ml-2 text-slate-500 font-mono">{m.email}</span>
                       </div>
-                      <span className="px-2 py-0.5 text-[11px] bg-slate-100 text-slate-700 rounded-sm">
-                        {m.org_role}
-                      </span>
+                      {m.org_role !== 'OWNER' &&
+                      (selectedOrg.my_role === 'OWNER' || selectedOrg.my_role === 'ADMIN') ? (
+                        <select
+                          value={m.org_role}
+                          onChange={(e) =>
+                            void handleOrgMemberRoleChange(m.user_id, e.target.value as 'ADMIN' | 'MEMBER')
+                          }
+                          className="px-2 py-1 text-[11px] bg-white border border-slate-200 rounded text-slate-800"
+                        >
+                          <option value="MEMBER">MEMBER</option>
+                          <option value="ADMIN">ADMIN</option>
+                        </select>
+                      ) : (
+                        <span className="px-2 py-0.5 text-[11px] bg-slate-100 text-slate-700 rounded-sm">
+                          {m.org_role}
+                        </span>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -383,27 +497,73 @@ export function OrganizationsPage() {
                   <div className="mt-4 pt-4 border-t border-slate-100 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
                     <div>
                       <h3 className="font-semibold text-slate-800 mb-2">Team Members</h3>
-                      <form onSubmit={handleAddTeamMember} className="flex gap-1.5 mb-2">
-                        <input
-                          type="email"
-                          required
-                          value={teamMemberEmail}
-                          onChange={(e) => setTeamMemberEmail(e.target.value)}
-                          placeholder="member@company.com"
-                          className="flex-1 px-2.5 py-1.5 border border-slate-200 rounded-md"
-                        />
-                        <button
-                          type="submit"
-                          className="px-2.5 py-1.5 bg-slate-900 text-white rounded-md cursor-pointer"
-                        >
-                          Add
-                        </button>
+                      <form onSubmit={handleAddTeamMember} className="space-y-1.5 mb-2">
+                        <div className="flex gap-1.5">
+                          <input
+                            type="text"
+                            required
+                            value={teamMemberEmail}
+                            onChange={(e) => setTeamMemberEmail(e.target.value)}
+                            placeholder="Search org member by name or email..."
+                            className="flex-1 px-2.5 py-1.5 border border-slate-200 rounded-md"
+                          />
+                          <select
+                            value={teamMemberRole}
+                            onChange={(e) => setTeamMemberRole(e.target.value as 'LEAD' | 'MEMBER')}
+                            className="px-2 py-1.5 border border-slate-200 rounded-md bg-white"
+                          >
+                            <option value="MEMBER">Member</option>
+                            <option value="LEAD">Lead</option>
+                          </select>
+                          <button
+                            type="submit"
+                            className="px-2.5 py-1.5 bg-slate-900 text-white rounded-md cursor-pointer"
+                          >
+                            Add
+                          </button>
+                        </div>
+                        {teamCandidates.length > 0 && (
+                          <div className="max-h-28 overflow-y-auto border border-slate-200 rounded-md divide-y divide-slate-100 bg-slate-50/50">
+                            {teamCandidates.map((cand) => (
+                              <button
+                                key={cand.id}
+                                type="button"
+                                onClick={() => setTeamMemberEmail(cand.email)}
+                                className="w-full px-2.5 py-1.5 text-left hover:bg-white flex items-center justify-between gap-2 cursor-pointer"
+                              >
+                                <span className="font-medium text-slate-800 truncate">
+                                  {cand.full_name}
+                                </span>
+                                <span className="text-slate-500 font-mono truncate">{cand.email}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </form>
                       <ul className="divide-y divide-slate-100">
                         {teamMembers.map((tm) => (
-                          <li key={tm.id} className="py-1.5 flex justify-between">
-                            <span className="truncate">{tm.email}</span>
-                            <span className="text-slate-500">{tm.team_role}</span>
+                          <li key={tm.id} className="py-1.5 flex items-center justify-between gap-2">
+                            <div className="min-w-0 truncate">
+                              <span className="font-medium text-slate-800">{tm.full_name}</span>
+                              <span className="ml-1.5 text-slate-500 font-mono">{tm.email}</span>
+                            </div>
+                            {selectedOrg.my_role === 'OWNER' || selectedOrg.my_role === 'ADMIN' ? (
+                              <select
+                                value={tm.team_role}
+                                onChange={(e) =>
+                                  void handleTeamMemberRoleChange(
+                                    tm.user_id,
+                                    e.target.value as 'LEAD' | 'MEMBER',
+                                  )
+                                }
+                                className="px-2 py-0.5 text-[11px] bg-white border border-slate-200 rounded text-slate-800 shrink-0"
+                              >
+                                <option value="MEMBER">MEMBER</option>
+                                <option value="LEAD">LEAD</option>
+                              </select>
+                            ) : (
+                              <span className="text-slate-500 shrink-0">{tm.team_role}</span>
+                            )}
                           </li>
                         ))}
                       </ul>

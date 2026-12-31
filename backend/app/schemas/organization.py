@@ -21,6 +21,10 @@ class OrganizationMemberAddRequest(BaseModel):
     org_role: str = Field(default="MEMBER", pattern="^(ADMIN|MEMBER)$")
 
 
+class OrganizationMemberRoleUpdateRequest(BaseModel):
+    org_role: str = Field(..., pattern="^(ADMIN|MEMBER)$")
+
+
 class OrganizationMemberResponse(BaseModel):
     id: str
     user_id: str
@@ -43,6 +47,10 @@ class TeamUpdateRequest(BaseModel):
 class TeamMemberAddRequest(BaseModel):
     email: EmailStr
     team_role: str = Field(default="MEMBER", pattern="^(LEAD|MEMBER)$")
+
+
+class TeamMemberRoleUpdateRequest(BaseModel):
+    team_role: str = Field(..., pattern="^(LEAD|MEMBER)$")
 
 
 class TeamMemberResponse(BaseModel):

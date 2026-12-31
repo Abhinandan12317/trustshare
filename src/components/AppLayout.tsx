@@ -37,6 +37,7 @@ export function AppLayout({title, breadcrumb, onQuickUpload, children}: AppLayou
   const [unreadCount, setUnreadCount] = useState(0);
 
   const isAdmin = Boolean(user && ADMIN_ROLES.has(user.role.name));
+  const isSuperAdmin = user?.role.name === 'Super Admin';
   const isGuest = user?.role.name === 'Guest';
   const usedPct = user
     ? Math.min(100, Math.round((user.storage_used_bytes / Math.max(1, user.storage_quota_bytes)) * 100))
@@ -70,7 +71,7 @@ export function AppLayout({title, breadcrumb, onQuickUpload, children}: AppLayou
     {to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard},
     {to: '/files', label: 'My Files', icon: FolderOpen},
     {to: '/shared', label: 'Shared Files', icon: Share2},
-    {to: '/organizations', label: 'Organizations', icon: Building2},
+    ...(!isSuperAdmin ? [{to: '/organizations', label: 'Organizations', icon: Building2}] : []),
     {to: '/analytics', label: 'Analytics', icon: BarChart3},
     {to: '/activity', label: 'Activity History', icon: Activity},
     {to: '/notifications', label: 'Notifications', icon: Bell, badge: unreadCount},

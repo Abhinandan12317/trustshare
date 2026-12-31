@@ -180,6 +180,86 @@ class FileService:
             if used_bytes + total_size > current_user.storage_quota_bytes:
                 raise QuotaExceededError("Upload exceeds your available storage quota.")
 
+            # If a file with the same name already exists in this folder, create a new encrypted version
+            existing_file = self.file_repo.get_by_owner_folder_and_filename(
+                owner_id=current_user.id,
+                folder_id=folder_id,
+                filename=safe_filename,
+            )
+            if existing_file is not None:
+                next_version = (existing_file.current_version or 1) + 1
+                for v in existing_file.versions:
+                    if v.version_number >= next_version:
+                        next_version = v.version_number + 1
+
+                stored_filename = f"{uuid.uuid4().hex}.enc"
+                object_key = f"tenants/{current_user.id}/files/{existing_file.id}/v{next_version}/{stored_filename}"
+
+                artifact = self.encryption_service.encrypt_file(
+                    plaintext_stream=temp_plain,
+                    file_id=existing_file.id,
+                    chunk_size=self.settings.ENCRYPTION_CHUNK_SIZE_BYTES,
+                )
+                try:
+                    self.storage_service.upload_encrypted_file(
+                        object_key=object_key,
+                        data_stream=artifact.ciphertext_stream,
+                        content_length=artifact.ciphertext_size,
+                    )
+                finally:
+                    artifact.ciphertext_stream.close()
+
+                enc_meta = EncryptionMetadata(
+                    file_id=existing_file.id,
+                    version_number=next_version,
+                    algorithm=artifact.algorithm,
+                    nonce=artifact.base_nonce,
+                    wrapped_encryption_key=artifact.wrapped_dek,
+                    key_version=artifact.key_version,
+                    format_version=artifact.format_version,
+                    chunk_size=artifact.chunk_size,
+                    total_chunks=artifact.total_chunks,
+                    authentication_tag=artifact.last_chunk_tag,
+                    plaintext_sha256=artifact.plaintext_sha256,
+                )
+                self.file_repo.create_encryption_metadata(enc_meta)
+
+                file_version = FileVersion(
+                    file_id=existing_file.id,
+                    version_number=next_version,
+                    storage_object_key=object_key,
+                    file_size=artifact.plaintext_size,
+                    content_type=resolved_mime,
+                    encryption_metadata_id=enc_meta.id,
+                    uploaded_by=current_user.id,
+                )
+                self.file_repo.create_file_version(file_version)
+
+                existing_file.current_version = next_version
+                existing_file.storage_object_key = object_key
+                existing_file.stored_filename = stored_filename
+                existing_file.file_size = artifact.plaintext_size
+                existing_file.content_type = resolved_mime
+                existing_file.category = category.value
+                self.db.commit()
+
+                loaded_existing = self.file_repo.get_by_id(existing_file.id) or existing_file
+                self.audit.log_event(
+                    action="FILE_VERSION_UPLOADED",
+                    actor_id=current_user.id,
+                    actor_email=current_user.email,
+                    resource_type="file",
+                    resource_id=existing_file.id,
+                    ip_address=ip_address,
+                    user_agent=user_agent,
+                    details={
+                        "filename": safe_filename,
+                        "version": next_version,
+                        "size": artifact.plaintext_size,
+                    },
+                )
+                return self._to_file_response(loaded_existing, PermissionLevel.OWNER)
+
             file_id = str(uuid.uuid4())
             stored_filename = f"{uuid.uuid4().hex}.enc"
             object_key = f"tenants/{current_user.id}/files/{file_id}/v1/{stored_filename}"

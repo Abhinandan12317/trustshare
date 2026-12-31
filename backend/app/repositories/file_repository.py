@@ -97,3 +97,23 @@ class FileRepository:
             EncryptionMetadata.version_number == version_number,
         )
         return self.db.scalar(stmt)
+
+    def get_by_owner_folder_and_filename(
+        self, owner_id: str, folder_id: str | None, filename: str
+    ) -> File | None:
+        stmt = (
+            select(File)
+            .options(
+                joinedload(File.owner),
+                joinedload(File.folder),
+                joinedload(File.encryption_metadata),
+                joinedload(File.versions),
+            )
+            .where(
+                File.owner_id == owner_id,
+                File.folder_id == folder_id,
+                File.status == FileStatus.AVAILABLE.value,
+                func.lower(File.original_filename) == filename.strip().lower(),
+            )
+        )
+        return self.db.scalar(stmt)

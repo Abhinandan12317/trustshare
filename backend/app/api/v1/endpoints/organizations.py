@@ -24,10 +24,12 @@ from app.models.organization import (
 )
 from app.models.user import User
 from app.schemas.common import MessageResponse
+from app.schemas.user import UserSearchItem
 from app.schemas.organization import (
     OrganizationCreateRequest,
     OrganizationMemberAddRequest,
     OrganizationMemberResponse,
+    OrganizationMemberRoleUpdateRequest,
     OrganizationResponse,
     OrganizationUpdateRequest,
     TeamCreateRequest,
@@ -35,6 +37,7 @@ from app.schemas.organization import (
     TeamFileShareResponse,
     TeamMemberAddRequest,
     TeamMemberResponse,
+    TeamMemberRoleUpdateRequest,
     TeamResponse,
     TeamUpdateRequest,
 )
@@ -59,23 +62,21 @@ def _get_membership(db: Session, org_id: str, user_id: str) -> OrganizationMembe
     )
 
 
-def _require_org_member(db: Session, org_id: str, user: User) -> tuple[Organization, OrganizationMember | None]:
+def _require_org_member(db: Session, org_id: str, user: User) -> tuple[Organization, OrganizationMember]:
+    if user.role and user.role.name == RoleName.SUPER_ADMIN.value:
+        raise AuthorizationError("Platform Administrators are not members of organizations.")
     org = db.get(Organization, org_id)
     if not org or not org.is_active:
         raise ResourceNotFoundError("Organization not found.")
     membership = _get_membership(db, org_id, user.id)
-    is_platform_admin = user.role.name in ADMIN_ROLES
-    if not membership and not is_platform_admin:
+    if not membership:
         raise AuthorizationError("You are not a member of this organization.")
     return org, membership
 
 
 def _require_org_admin(db: Session, org_id: str, user: User) -> Organization:
     org, membership = _require_org_member(db, org_id, user)
-    is_platform_admin = user.role.name in ADMIN_ROLES
-    if is_platform_admin:
-        return org
-    if membership and membership.org_role in {"OWNER", "ADMIN"}:
+    if membership.org_role in {"OWNER", "ADMIN"}:
         return org
     raise AuthorizationError("Organization admin permissions are required.")
 
@@ -133,6 +134,12 @@ def create_organization(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> OrganizationResponse:
+    if current_user.role and current_user.role.name == RoleName.SUPER_ADMIN.value:
+        raise AuthorizationError(
+            "Platform Administrators cannot belong to or create organizations."
+        )
+    if current_user.role and current_user.role.name == RoleName.GUEST.value:
+        raise AuthorizationError("Guest accounts cannot create organizations.")
     org = Organization(
         name=payload.name.strip(),
         slug=_slugify(payload.name),
@@ -171,27 +178,22 @@ def list_organizations(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[OrganizationResponse]:
-    if current_user.role.name in ADMIN_ROLES:
-        orgs = list(
-            db.scalars(
-                select(Organization).where(Organization.is_active.is_(True)).order_by(Organization.created_at.desc())
-            ).all()
-        )
-    else:
-        org_ids = list(
-            db.scalars(
-                select(OrganizationMember.organization_id).where(OrganizationMember.user_id == current_user.id)
-            ).all()
-        )
-        if not org_ids:
-            return []
-        orgs = list(
-            db.scalars(
-                select(Organization)
-                .where(Organization.id.in_(org_ids), Organization.is_active.is_(True))
-                .order_by(Organization.created_at.desc())
-            ).all()
-        )
+    if current_user.role and current_user.role.name == RoleName.SUPER_ADMIN.value:
+        return []
+    org_ids = list(
+        db.scalars(
+            select(OrganizationMember.organization_id).where(OrganizationMember.user_id == current_user.id)
+        ).all()
+    )
+    if not org_ids:
+        return []
+    orgs = list(
+        db.scalars(
+            select(Organization)
+            .where(Organization.id.in_(org_ids), Organization.is_active.is_(True))
+            .order_by(Organization.created_at.desc())
+        ).all()
+    )
     return [_to_org_response(db, o, current_user.id) for o in orgs]
 
 
@@ -253,7 +255,7 @@ def list_org_members(
     results = []
     for m in rows:
         user = db.get(User, m.user_id)
-        if user:
+        if user and (not user.role or user.role.name != RoleName.SUPER_ADMIN.value):
             results.append(
                 OrganizationMemberResponse(
                     id=m.id,
@@ -265,6 +267,37 @@ def list_org_members(
                 )
             )
     return results
+
+
+@router.get("/{org_id}/member-candidates", response_model=list[UserSearchItem])
+def search_org_member_candidates(
+    org_id: str,
+    q: str = Query(default="", max_length=100),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[UserSearchItem]:
+    """Search active non-Super-Admin users by name or email who are not yet in this organization."""
+    _require_org_admin(db, org_id, current_user)
+    existing_ids = set(
+        db.scalars(
+            select(OrganizationMember.user_id).where(OrganizationMember.organization_id == org_id)
+        ).all()
+    )
+    stmt = select(User).where(User.is_active.is_(True))
+    if q.strip():
+        term = f"%{q.strip()}%"
+        stmt = stmt.where(User.full_name.ilike(term) | User.email.ilike(term))
+    users = db.scalars(stmt.order_by(User.full_name.asc()).limit(25)).all()
+    return [
+        UserSearchItem(
+            id=u.id,
+            full_name=u.full_name,
+            email=u.email,
+            role_name=u.role.name if u.role else "Employee",
+        )
+        for u in users
+        if u.id not in existing_ids and (not u.role or u.role.name != RoleName.SUPER_ADMIN.value)
+    ][:12]
 
 
 @router.post("/{org_id}/members", response_model=OrganizationMemberResponse, status_code=status.HTTP_201_CREATED)
@@ -279,6 +312,8 @@ def add_org_member(
     target = db.scalar(select(User).where(User.email == payload.email.strip().lower()))
     if not target:
         raise ResourceNotFoundError("No TrustShare user found with that email.")
+    if target.role and target.role.name == RoleName.SUPER_ADMIN.value:
+        raise ValidationError("Platform Administrators cannot be added to an organization.")
     existing = _get_membership(db, org_id, target.id)
     if existing:
         raise ConflictError("User is already a member of this organization.")
@@ -318,6 +353,57 @@ def add_org_member(
         user_id=target.id,
         full_name=target.full_name,
         email=target.email,
+        org_role=member.org_role,
+        joined_at=member.joined_at,
+    )
+
+
+@router.patch("/{org_id}/members/{user_id}", response_model=OrganizationMemberResponse)
+def update_org_member_role(
+    org_id: str,
+    user_id: str,
+    payload: OrganizationMemberRoleUpdateRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> OrganizationMemberResponse:
+    org = _require_org_admin(db, org_id, current_user)
+    if user_id == org.owner_id:
+        raise ValidationError("Cannot change the organization owner's role.")
+    member = _get_membership(db, org_id, user_id)
+    if not member:
+        raise ResourceNotFoundError("Organization member not found.")
+    old_role = member.org_role
+    member.org_role = payload.org_role
+    db.commit()
+    db.refresh(member)
+
+    target = db.get(User, user_id)
+    if target:
+        NotificationService(db).create_notification(
+            user_id=target.id,
+            category="ADMIN",
+            title="Organization role updated",
+            message=f"Your role in '{org.name}' was updated from {old_role} to {payload.org_role}.",
+            resource_type="organization",
+            resource_id=org.id,
+        )
+    ip, ua = extract_client_meta(request)
+    ActivityService().record(
+        action="ORGANIZATION_MEMBER_ROLE_UPDATED",
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        resource_type="organization",
+        resource_id=org.id,
+        ip_address=ip,
+        user_agent=ua,
+        details={"target_user_id": user_id, "from": old_role, "to": payload.org_role},
+    )
+    return OrganizationMemberResponse(
+        id=member.id,
+        user_id=user_id,
+        full_name=target.full_name if target else "Unknown",
+        email=target.email if target else "",
         org_role=member.org_role,
         joined_at=member.joined_at,
     )
@@ -450,7 +536,7 @@ def list_team_members(
     results = []
     for tm in rows:
         user = db.get(User, tm.user_id)
-        if user:
+        if user and (not user.role or user.role.name != RoleName.SUPER_ADMIN.value):
             results.append(
                 TeamMemberResponse(
                     id=tm.id,
@@ -462,6 +548,44 @@ def list_team_members(
                 )
             )
     return results
+
+
+@router.get("/{org_id}/teams/{team_id}/member-candidates", response_model=list[UserSearchItem])
+def search_team_member_candidates(
+    org_id: str,
+    team_id: str,
+    q: str = Query(default="", max_length=100),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[UserSearchItem]:
+    """Search organization members by name or email who are not yet in this team."""
+    _require_org_admin(db, org_id, current_user)
+    org_member_ids = set(
+        db.scalars(
+            select(OrganizationMember.user_id).where(OrganizationMember.organization_id == org_id)
+        ).all()
+    )
+    team_member_ids = set(
+        db.scalars(select(TeamMember.user_id).where(TeamMember.team_id == team_id)).all()
+    )
+    eligible_ids = org_member_ids - team_member_ids
+    if not eligible_ids:
+        return []
+    stmt = select(User).where(User.id.in_(eligible_ids), User.is_active.is_(True))
+    if q.strip():
+        term = f"%{q.strip()}%"
+        stmt = stmt.where(User.full_name.ilike(term) | User.email.ilike(term))
+    users = db.scalars(stmt.order_by(User.full_name.asc()).limit(12)).all()
+    return [
+        UserSearchItem(
+            id=u.id,
+            full_name=u.full_name,
+            email=u.email,
+            role_name=u.role.name if u.role else "Employee",
+        )
+        for u in users
+        if not u.role or u.role.name != RoleName.SUPER_ADMIN.value
+    ]
 
 
 @router.post("/{org_id}/teams/{team_id}/members", response_model=TeamMemberResponse, status_code=status.HTTP_201_CREATED)
@@ -479,6 +603,8 @@ def add_team_member(
     target = db.scalar(select(User).where(User.email == payload.email.strip().lower()))
     if not target:
         raise ResourceNotFoundError("No TrustShare user found with that email.")
+    if target.role and target.role.name == RoleName.SUPER_ADMIN.value:
+        raise ValidationError("Platform Administrators cannot be added to a team.")
     # Ensure user is also an org member
     if not _get_membership(db, org_id, target.id):
         db.add(OrganizationMember(organization_id=org_id, user_id=target.id, org_role="MEMBER"))
@@ -504,6 +630,61 @@ def add_team_member(
         user_id=target.id,
         full_name=target.full_name,
         email=target.email,
+        team_role=tm.team_role,
+        joined_at=tm.joined_at,
+    )
+
+
+@router.patch("/{org_id}/teams/{team_id}/members/{user_id}", response_model=TeamMemberResponse)
+def update_team_member_role(
+    org_id: str,
+    team_id: str,
+    user_id: str,
+    payload: TeamMemberRoleUpdateRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> TeamMemberResponse:
+    _require_org_admin(db, org_id, current_user)
+    team = db.scalar(select(Team).where(Team.id == team_id, Team.organization_id == org_id))
+    if not team:
+        raise ResourceNotFoundError("Team not found.")
+    tm = db.scalar(
+        select(TeamMember).where(TeamMember.team_id == team_id, TeamMember.user_id == user_id)
+    )
+    if not tm:
+        raise ResourceNotFoundError("Team member not found.")
+    old_role = tm.team_role
+    tm.team_role = payload.team_role
+    db.commit()
+    db.refresh(tm)
+
+    target = db.get(User, user_id)
+    if target:
+        NotificationService(db).create_notification(
+            user_id=target.id,
+            category="SHARE",
+            title="Team role updated",
+            message=f"Your role in team '{team.name}' was updated from {old_role} to {payload.team_role}.",
+            resource_type="team",
+            resource_id=team.id,
+        )
+    ip, ua = extract_client_meta(request)
+    ActivityService().record(
+        action="TEAM_MEMBER_ROLE_UPDATED",
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        resource_type="team",
+        resource_id=team.id,
+        ip_address=ip,
+        user_agent=ua,
+        details={"target_user_id": user_id, "from": old_role, "to": payload.team_role},
+    )
+    return TeamMemberResponse(
+        id=tm.id,
+        user_id=user_id,
+        full_name=target.full_name if target else "Unknown",
+        email=target.email if target else "",
         team_role=tm.team_role,
         joined_at=tm.joined_at,
     )
