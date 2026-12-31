@@ -1,6 +1,7 @@
 import React, {useCallback, useEffect, useState} from 'react';
 import {Building2, Plus, Trash2, Users} from 'lucide-react';
 import {AppLayout} from '../components/AppLayout';
+import {useAuth} from '../context/AuthContext';
 import {useToast} from '../context/ToastContext';
 import {apiClient, extractApiError} from '../services/apiClient';
 import type {FileItem, PaginatedResponse, PermissionLevel, UserSearchItem} from '../types/api';
@@ -61,7 +62,11 @@ interface ActivityEvent {
 }
 
 export function OrganizationsPage() {
+  const {user} = useAuth();
   const {showToast} = useToast();
+  const roleName = user?.role.name || '';
+  const canCreateOrg = roleName === 'Organization Admin';
+  const canCreateTeam = roleName === 'Organization Admin' || roleName === 'Manager';
   const [orgs, setOrgs] = useState<Organization[]>([]);
   const [selectedOrg, setSelectedOrg] = useState<Organization | null>(null);
   const [members, setMembers] = useState<OrgMember[]>([]);
@@ -340,34 +345,36 @@ export function OrganizationsPage() {
             </div>
           </section>
 
-          <section className="bg-white border border-slate-200 rounded-lg p-5">
-            <h3 className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
-              <Plus className="h-3.5 w-3.5" /> Create Organization
-            </h3>
-            <form onSubmit={handleCreateOrg} className="mt-3 space-y-2.5">
-              <input
-                type="text"
-                required
-                value={newOrgName}
-                onChange={(e) => setNewOrgName(e.target.value)}
-                placeholder="Organization name"
-                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-md"
-              />
-              <input
-                type="text"
-                value={newOrgDesc}
-                onChange={(e) => setNewOrgDesc(e.target.value)}
-                placeholder="Short description (optional)"
-                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-md"
-              />
-              <button
-                type="submit"
-                className="w-full py-2 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 cursor-pointer"
-              >
-                Create Organization
-              </button>
-            </form>
-          </section>
+          {canCreateOrg && (
+            <section className="bg-white border border-slate-200 rounded-lg p-5">
+              <h3 className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
+                <Plus className="h-3.5 w-3.5" /> Create Organization
+              </h3>
+              <form onSubmit={handleCreateOrg} className="mt-3 space-y-2.5">
+                <input
+                  type="text"
+                  required
+                  value={newOrgName}
+                  onChange={(e) => setNewOrgName(e.target.value)}
+                  placeholder="Organization name"
+                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-md"
+                />
+                <input
+                  type="text"
+                  value={newOrgDesc}
+                  onChange={(e) => setNewOrgDesc(e.target.value)}
+                  placeholder="Short description (optional)"
+                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-md"
+                />
+                <button
+                  type="submit"
+                  className="w-full py-2 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 cursor-pointer"
+                >
+                  Create Organization
+                </button>
+              </form>
+            </section>
+          )}
         </div>
 
         <div className="lg:col-span-2 space-y-6">
@@ -457,22 +464,24 @@ export function OrganizationsPage() {
                   <Users className="h-4 w-4 text-slate-500" />
                   Teams &amp; Shared Files
                 </h2>
-                <form onSubmit={handleCreateTeam} className="mt-3 flex gap-2">
-                  <input
-                    type="text"
-                    required
-                    value={newTeamName}
-                    onChange={(e) => setNewTeamName(e.target.value)}
-                    placeholder="New team name (e.g., Security Engineering)"
-                    className="flex-1 px-3 py-1.5 text-xs border border-slate-200 rounded-md"
-                  />
-                  <button
-                    type="submit"
-                    className="px-3 py-1.5 text-xs font-medium text-white bg-slate-900 rounded-md cursor-pointer"
-                  >
-                    Create Team
-                  </button>
-                </form>
+                {canCreateTeam && (
+                  <form onSubmit={handleCreateTeam} className="mt-3 flex gap-2">
+                    <input
+                      type="text"
+                      required
+                      value={newTeamName}
+                      onChange={(e) => setNewTeamName(e.target.value)}
+                      placeholder="New team name (e.g., Security Engineering)"
+                      className="flex-1 px-3 py-1.5 text-xs border border-slate-200 rounded-md"
+                    />
+                    <button
+                      type="submit"
+                      className="px-3 py-1.5 text-xs font-medium text-white bg-slate-900 rounded-md cursor-pointer"
+                    >
+                      Create Team
+                    </button>
+                  </form>
+                )}
 
                 {teams.length > 0 && (
                   <div className="mt-4 flex flex-wrap gap-2">

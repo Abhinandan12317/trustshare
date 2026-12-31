@@ -134,12 +134,9 @@ def create_organization(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> OrganizationResponse:
-    if current_user.role and current_user.role.name == RoleName.SUPER_ADMIN.value:
-        raise AuthorizationError(
-            "Platform Administrators cannot belong to or create organizations."
-        )
-    if current_user.role and current_user.role.name == RoleName.GUEST.value:
-        raise AuthorizationError("Guest accounts cannot create organizations.")
+    role_name = current_user.role.name if current_user.role else ""
+    if role_name != RoleName.ORGANIZATION_ADMIN.value:
+        raise AuthorizationError("Only Organization Admins can create organizations.")
     org = Organization(
         name=payload.name.strip(),
         slug=_slugify(payload.name),
@@ -438,7 +435,11 @@ def create_team(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> TeamResponse:
-    _require_org_admin(db, org_id, current_user)
+    role_name = current_user.role.name if current_user.role else ""
+    if role_name not in {RoleName.ORGANIZATION_ADMIN.value, RoleName.MANAGER.value}:
+        raise AuthorizationError("Only Organization Admins or Managers can create teams.")
+    # Both Organization Admins and Managers must belong to the organization to create a team in it
+    _require_org_member(db, org_id, current_user)
     dup = db.scalar(
         select(Team).where(Team.organization_id == org_id, Team.name == payload.name.strip())
     )
@@ -550,6 +551,19 @@ def list_team_members(
     return results
 
 
+def _require_team_manager(db: Session, org_id: str, team_id: str, user: User) -> None:
+    _, membership = _require_org_member(db, org_id, user)
+    if membership.org_role in {"OWNER", "ADMIN"}:
+        return
+    if user.role and user.role.name == RoleName.MANAGER.value:
+        tm = db.scalar(
+            select(TeamMember).where(TeamMember.team_id == team_id, TeamMember.user_id == user.id)
+        )
+        if tm and tm.team_role == "LEAD":
+            return
+    raise AuthorizationError("Organization admin or team lead permissions are required.")
+
+
 @router.get("/{org_id}/teams/{team_id}/member-candidates", response_model=list[UserSearchItem])
 def search_team_member_candidates(
     org_id: str,
@@ -559,7 +573,7 @@ def search_team_member_candidates(
     db: Session = Depends(get_db),
 ) -> list[UserSearchItem]:
     """Search organization members by name or email who are not yet in this team."""
-    _require_org_admin(db, org_id, current_user)
+    _require_team_manager(db, org_id, team_id, current_user)
     org_member_ids = set(
         db.scalars(
             select(OrganizationMember.user_id).where(OrganizationMember.organization_id == org_id)
@@ -596,7 +610,7 @@ def add_team_member(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> TeamMemberResponse:
-    _require_org_admin(db, org_id, current_user)
+    _require_team_manager(db, org_id, team_id, current_user)
     team = db.scalar(select(Team).where(Team.id == team_id, Team.organization_id == org_id))
     if not team:
         raise ResourceNotFoundError("Team not found.")
